@@ -6,6 +6,9 @@ struct DictationSettingsView: View {
   @State private var modelId = UserSettings.dictationModelId
   @State private var language = UserSettings.dictationLanguage
   @State private var vocabulary = UserSettings.dictationVocabulary.joined(separator: ", ")
+  @State private var rewrites = UserSettings.dictationRewrites
+  @State private var rewritePrompt =
+    UserSettings.dictationRewritePrompt ?? Rewriter.defaultInstructions
   @State private var models = DictationModel.eligible
   @State private var isEngineSupported = DictationModel.isEngineSupported
   @State private var canRecord = DictationPermissions.canRecord
@@ -42,6 +45,10 @@ struct DictationSettingsView: View {
         if !models.isEmpty { languageRow }
         if let selectedModel, DictationModel.takesVocabulary(selectedModel) { vocabularyRow }
       }
+
+      #if DEBUG
+        if let selectedModel, DictationModel.rewrites(selectedModel) { rewriteSection }
+      #endif
 
       Section {
         permissionRow(
@@ -199,6 +206,52 @@ struct DictationSettingsView: View {
         }
     }
   }
+
+  // MARK: - Rewrite
+
+  #if DEBUG
+    /// Held back from release builds -- see `UserSettings.dictationRewrites`.
+    private var rewriteSection: some View {
+      Section {
+        SettingRow(
+          title: "Rewrite",
+          description: "Cleans up what you said: drops hesitations, keeps only your corrections. Takes about as long again."
+        ) {
+          Toggle("", isOn: $rewrites)
+            .labelsHidden()
+            .tint(.orange)
+            .onChange(of: rewrites) { _, newValue in
+              UserSettings.dictationRewrites = newValue
+            }
+        }
+
+        if rewrites {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              Text("Instructions")
+              Spacer()
+              if rewritePrompt != Rewriter.defaultInstructions {
+                RestoreDefaultButton { rewritePrompt = Rewriter.defaultInstructions }
+              }
+            }
+            TextEditor(text: $rewritePrompt)
+              .font(.system(size: 12))
+              .frame(height: 80)
+              .onChange(of: rewritePrompt) { _, newValue in
+                let isDefault =
+                  newValue == Rewriter.defaultInstructions
+                  || newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                UserSettings.dictationRewritePrompt = isDefault ? nil : newValue
+              }
+
+            if rewritePrompt != Rewriter.defaultInstructions {
+              SettingCaution(text: "With your own instructions, the result isn't checked against what you said.")
+            }
+          }
+        }
+      }
+    }
+  #endif
 
   // MARK: - Shortcut
 

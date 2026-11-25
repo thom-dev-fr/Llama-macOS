@@ -104,7 +104,7 @@ enum Transcriber {
   }
 
   /// Sends `messages` and returns the answer.
-  private static func chat(
+  static func chat(
     _ messages: [[String: Any]], modelId: String, maxTokens: Int
   ) async throws -> String {
     var request = URLRequest(url: try url(path: "/v1/chat/completions"))

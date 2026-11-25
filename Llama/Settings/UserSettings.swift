@@ -56,6 +56,8 @@ enum UserSettings {
     static let dictationModelId = "dictationModelId"
     static let dictationLanguage = "dictationLanguage"
     static let dictationVocabulary = "dictationVocabulary"
+    static let dictationRewrites = "dictationRewrites"
+    static let dictationRewritePrompt = "dictationRewritePrompt"
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
@@ -243,6 +245,27 @@ enum UserSettings {
   static var dictationVocabulary: [String] {
     get { defaults.stringArray(forKey: Keys.dictationVocabulary) ?? [] }
     set { defaults.set(newValue, forKey: Keys.dictationVocabulary) }
+  }
+
+  /// Whether dictation inserts a cleaned-up version of what was said, with a
+  /// model that can (`DictationModel.rewrites`). Off by default, and held back
+  /// from release builds until it has been tried on more voices.
+  static var dictationRewrites: Bool {
+    get {
+      #if DEBUG
+        return defaults.bool(forKey: Keys.dictationRewrites)
+      #else
+        return false
+      #endif
+    }
+    set { defaults.set(newValue, forKey: Keys.dictationRewrites) }
+  }
+
+  /// The user's own instructions for rewriting, or `nil` for the default
+  /// (`Rewriter.defaultInstructions`).
+  static var dictationRewritePrompt: String? {
+    get { defaults.string(forKey: Keys.dictationRewritePrompt) }
+    set { defaults.set(newValue, forKey: Keys.dictationRewritePrompt) }
   }
 
   /// Whether we've applied the one-time launch-at-login default (enabled on
