@@ -22,26 +22,30 @@ final class GlobalHotkey {
   private var hotKeyRef: EventHotKeyRef?
   private var eventHandler: EventHandlerRef?
   private let handler: () -> Void
+  private let onRelease: (() -> Void)?
 
   /// Process-unique id so each hotkey only responds to its own EventHotKeyID.
   private static var nextId: UInt32 = 1
   private let id: UInt32
 
   /// Registers `combo` system-wide. `handler` runs on the main thread each time
-  /// the combo is pressed. Returns `nil` if registration fails (e.g. the combo
-  /// is already claimed by another app).
-  init?(combo: Combo, handler: @escaping () -> Void) {
+  /// the combo is pressed, and `onRelease` when its key comes back up -- for
+  /// hotkeys that act while held. Returns `nil` if registration fails (e.g. the
+  /// combo is already claimed by another app).
+  init?(combo: Combo, onRelease: (() -> Void)? = nil, handler: @escaping () -> Void) {
     self.handler = handler
+    self.onRelease = onRelease
     self.id = GlobalHotkey.nextId
     GlobalHotkey.nextId += 1
 
-    // Install a Carbon handler for hot-key-pressed events. `self` is passed
-    // unretained via `inUserData` -- safe because `deinit` calls
-    // `RemoveEventHandler` before deallocation.
-    var eventType = EventTypeSpec(
-      eventClass: OSType(kEventClassKeyboard),
-      eventKind: OSType(kEventHotKeyPressed)
-    )
+    // Install a Carbon handler for hot-key pressed and released events. `self`
+    // is passed unretained via `inUserData` -- safe because `deinit` calls
+    // `RemoveEventHandler` before deallocation. Every instance's handler sees
+    // every hotkey, so one that isn't its own goes on to the next handler
+    // (`eventNotHandledErr`); `noErr` would swallow the other hotkeys.
+    var eventTypes = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: OSType($0))
+    }
     let installStatus = InstallEventHandler(
       GetEventDispatcherTarget(),
       { _, event, userData -> OSStatus in
@@ -57,13 +61,16 @@ final class GlobalHotkey {
           nil,
           &hotKeyId
         )
-        if hotKeyId.id == instance.id {
+        guard hotKeyId.id == instance.id else { return OSStatus(eventNotHandledErr) }
+        if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
+          instance.onRelease?()
+        } else {
           instance.handler()
         }
         return noErr
       },
-      1,
-      &eventType,
+      eventTypes.count,
+      &eventTypes,
       Unmanaged.passUnretained(self).toOpaque(),
       &eventHandler
     )
