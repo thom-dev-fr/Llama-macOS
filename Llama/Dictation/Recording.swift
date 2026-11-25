@@ -6,6 +6,9 @@ struct Recording {
   static let sampleRate = 16_000
 
   var samples: [Int16] = []
+  /// The sample the microphone had opened by. Nothing before it is the room
+  /// the user speaks in (see `MicrophoneOpening`).
+  var openedAt = 0
 
   var duration: TimeInterval { Double(samples.count) / Double(Self.sampleRate) }
 
@@ -19,16 +22,23 @@ struct Recording {
   /// of frames), so a fan or a hissy microphone isn't taken for speech, between
   /// bounds that keep it sensible: never so low that a digitally silent input
   /// counts as noise, never so high that a recording with no pause in it -- all
-  /// speech, so a "floor" that is itself speech -- counts as silent.
-  func trimmedToSpeech() -> Recording? {
+  /// speech, so a "floor" that is itself speech -- counts as silent. The floor
+  /// is taken once the microphone is open: the silence before that would make
+  /// it zero, and any noise speech.
+  ///
+  /// With `leniently`, the lower bound is all there is, for when the user says
+  /// they did speak.
+  func trimmedToSpeech(leniently: Bool = false) -> Recording? {
     let frame = Self.sampleRate / 50  // 20 ms
     let levels = stride(from: 0, to: samples.count - frame + 1, by: frame).map {
       Self.rms(samples[$0..<($0 + frame)])
     }
     guard !levels.isEmpty else { return nil }
 
-    let floor = levels.sorted()[levels.count / 10]
-    let threshold = min(max(floor * 3, 0.003), 0.02)
+    let open = levels.dropFirst(openedAt / frame)
+    let room = (open.isEmpty ? levels[...] : open).sorted()
+    let floor = room[room.count / 10]
+    let threshold = leniently ? 0.003 : min(max(floor * 3, 0.003), 0.02)
 
     // Speech holds its level for a while; a key click or a bump on the desk is
     // a frame or two. Only runs of at least 80 ms count.

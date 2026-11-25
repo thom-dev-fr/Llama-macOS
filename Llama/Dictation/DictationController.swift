@@ -18,7 +18,8 @@ final class DictationController {
     case recording(handsFree: Bool)
     /// The recording is over and its text is on the way.
     case transcribing
-    /// The text couldn't be had. The recording is kept for a retry.
+    /// The text couldn't be had, or there seemed to be none. The recording is
+    /// kept for a retry.
     case failed(Recording, Model)
   }
 
@@ -262,13 +263,18 @@ final class DictationController {
 
   // MARK: - Text
 
-  private func transcribe(_ recording: Recording, with model: Model) async {
+  private func transcribe(
+    _ recording: Recording, with model: Model, isRetry: Bool = false
+  ) async {
     let live = live
     self.live = nil
-    guard let speech = recording.trimmedToSpeech() else {
+    // The level can be wrong about speech: a retry is the user saying there is
+    // some, and so is text they have watched appear.
+    var speech = recording.trimmedToSpeech(leniently: isRetry)
+    if speech == nil, let live, !live.text.isEmpty { speech = recording }
+    guard let speech else {
       live?.cancel()
-      finishDictation()
-      hud.showNotice("Nothing heard")
+      reportNothingHeard(in: recording, model: model, isRetry: isRetry)
       return
     }
     do {
@@ -320,6 +326,19 @@ final class DictationController {
     }
   }
 
+  /// Says so, and offers to transcribe anyway when there's something there.
+  private func reportNothingHeard(in recording: Recording, model: Model, isRetry: Bool) {
+    finishDictation()
+    guard !isRetry, recording.trimmedToSpeech(leniently: true) != nil else {
+      hud.showNotice("Nothing heard")
+      return
+    }
+    state = .failed(recording, model)
+    hud.showNotice(
+      "Nothing heard", actions: [.init(title: "Transcribe anyway") { [weak self] in self?.retry() }]
+    )
+  }
+
   private func deliver(_ text: String) {
     finishDictation()
     guard !text.isEmpty else {
@@ -359,7 +378,7 @@ final class DictationController {
     registerEscape()
     LlamaServer.shared.prepareModel(id: model.id)
     transcription = Task { [weak self] in
-      await self?.transcribe(recording, with: model)
+      await self?.transcribe(recording, with: model, isRetry: true)
     }
   }
 
