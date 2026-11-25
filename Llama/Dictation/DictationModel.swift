@@ -45,6 +45,12 @@ enum DictationModel {
     }
   }
 
+  /// Whether `model` can be given a vocabulary. LFM3 can't: it takes one, but
+  /// writes it out at the start of the text.
+  static func takesVocabulary(_ model: Model) -> Bool {
+    route(for: model) == .prompted
+  }
+
   /// Installed models the user can pick for dictation, in the menu's order.
   @MainActor static var eligible: [Model] {
     ModelManager.shared.downloadedModels.filter { route(for: $0) != nil }

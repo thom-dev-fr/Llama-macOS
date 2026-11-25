@@ -55,6 +55,7 @@ enum UserSettings {
     static let dictationShortcut = "dictationShortcut"
     static let dictationModelId = "dictationModelId"
     static let dictationLanguage = "dictationLanguage"
+    static let dictationVocabulary = "dictationVocabulary"
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
@@ -236,6 +237,12 @@ enum UserSettings {
   static var dictationLanguage: String? {
     get { defaults.string(forKey: Keys.dictationLanguage) }
     set { defaults.set(newValue, forKey: Keys.dictationLanguage) }
+  }
+
+  /// Names and terms the user dictates that a model wouldn't know how to spell.
+  static var dictationVocabulary: [String] {
+    get { defaults.stringArray(forKey: Keys.dictationVocabulary) ?? [] }
+    set { defaults.set(newValue, forKey: Keys.dictationVocabulary) }
   }
 
   /// Whether we've applied the one-time launch-at-login default (enabled on
