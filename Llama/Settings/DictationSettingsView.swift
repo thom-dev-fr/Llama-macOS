@@ -113,7 +113,7 @@ struct DictationSettingsView: View {
 
   private var modelDescription: String {
     if models.isEmpty {
-      return "None of the installed models can be used for dictation. Models that can include LFM3 Omni, LFM3 Audio and Voxtral Realtime."
+      return "None of the installed models can be used for dictation. Models that can include LFM3 Audio, Gemma 4 E2B and Voxtral Realtime."
     }
     return "The model that turns your speech into text. Loads when you start dictating."
   }
@@ -170,7 +170,7 @@ struct DictationSettingsView: View {
 
   /// In English, like the rest of the app.
   private static func name(ofLanguage code: String) -> String {
-    Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
+    DictationModel.name(ofLanguage: code) ?? code
   }
 
   // MARK: - Shortcut
