@@ -48,6 +48,10 @@ final class DictationController {
   private var limitTimer: Timer?
   private var transcription: Task<Void, Never>?
 
+  /// The text of the last dictation, for when it was pasted where nothing takes
+  /// text -- which can't be told from here. In memory only, until the next one.
+  private(set) var lastText: String?
+
   func start() {
     registerHotkey()
     recorder.onChunk = { [weak self] in self?.didRecord($0) }
@@ -257,8 +261,19 @@ final class DictationController {
       hud.showNotice("Nothing heard")
       return
     }
-    Clipboard.copy(text)
-    hud.showNotice("Copied, press ⌘V")
+    lastText = text
+    if TextInserter.insert(text) {
+      hud.hide()
+    } else {
+      hud.showNotice(
+        "Copied, press ⌘V",
+        actions: [
+          .init(title: "Paste automatically…") { [weak self] in
+            self?.hud.hide()
+            DictationPermissions.requestAccessibility()
+          }
+        ])
+    }
   }
 
   private func fail(_ message: String, recording: Recording, model: Model) {

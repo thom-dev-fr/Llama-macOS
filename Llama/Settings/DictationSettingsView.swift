@@ -8,6 +8,7 @@ struct DictationSettingsView: View {
   @State private var models = DictationModel.eligible
   @State private var isEngineSupported = DictationModel.isEngineSupported
   @State private var canRecord = DictationPermissions.canRecord
+  @State private var canInsert = DictationPermissions.canInsert
 
   private var selectedModel: Model? { models.first { $0.id == modelId } }
 
@@ -47,6 +48,12 @@ struct DictationSettingsView: View {
           isGranted: canRecord,
           grant: DictationPermissions.requestMicrophone
         )
+        permissionRow(
+          title: "Accessibility",
+          description: "Pastes the text where you're typing. Without it, the text is copied for you to paste.",
+          isGranted: canInsert,
+          grant: DictationPermissions.requestAccessibility
+        )
       }
     }
     .formStyle(.grouped)
@@ -62,6 +69,7 @@ struct DictationSettingsView: View {
     // background. Nothing announces the change, so look while it's on screen.
     .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
       canRecord = DictationPermissions.canRecord
+      canInsert = DictationPermissions.canInsert
     }
   }
 

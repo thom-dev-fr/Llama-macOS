@@ -356,6 +356,17 @@ final class MenuController: NSObject, NSMenuDelegate {
     menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
     menu.addItem(NSMenuItem.viewItem(with: BrowseModelsRow(url: Catalog.browseURL)))
 
+    // Dictated text pasted where nothing takes text is otherwise gone: the
+    // clipboard has been restored by then. Only once there's some.
+    if let text = DictationController.shared.lastText {
+      let copyRow = ActionItemView(title: "Copy last dictation", symbol: "mic") {}
+      copyRow.onAction = { [weak copyRow] in
+        Clipboard.copy(text)
+        copyRow?.flashConfirmation()
+      }
+      menu.addItem(NSMenuItem.viewItem(with: copyRow))
+    }
+
     addFooter(to: menu)
 
     // Snapshot the membership this build reflects, so the downloads observer can

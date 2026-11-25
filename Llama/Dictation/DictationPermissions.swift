@@ -17,6 +17,17 @@ enum DictationPermissions {
     }
   }
 
+  /// Whether the app may paste into others (Accessibility). Dictation works
+  /// without it -- the text is left on the clipboard.
+  static var canInsert: Bool { AXIsProcessTrusted() }
+
+  /// Asks for Accessibility: shows the system prompt, which lists the app in
+  /// System Settings and leads there.
+  static func requestAccessibility() {
+    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+    _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+  }
+
   static func openMicrophoneSettings() {
     open("Privacy_Microphone")
   }
