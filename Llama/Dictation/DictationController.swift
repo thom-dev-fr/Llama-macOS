@@ -283,9 +283,12 @@ final class DictationController {
       }
     case .prompted:
       try await waitForServer()
-      return try await Transcriber.transcribeByPrompt(
+      let text = try await Transcriber.transcribeByPrompt(
         speech, modelId: model.id, language: UserSettings.dictationLanguage,
         vocabulary: UserSettings.dictationVocabulary)
+      guard UserSettings.dictationRewrites, DictationModel.rewrites(model) else { return text }
+      return await Rewriter.rewrite(
+        text, modelId: model.id, instructions: UserSettings.dictationRewritePrompt)
     case .batch, nil:
       try await waitForServer()
       return try await Transcriber.transcribe(
