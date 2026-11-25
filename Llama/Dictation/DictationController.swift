@@ -83,6 +83,13 @@ final class DictationController {
     }
   }
 
+  /// Registers the hotkey again if it couldn't be had, once the quick prompt
+  /// has let go of the combo this one was after.
+  func registerHotkeyIfMissing() {
+    guard hotkey == nil else { return }
+    registerHotkey()
+  }
+
   // MARK: - Shortcut
 
   private func shortcutPressed() {

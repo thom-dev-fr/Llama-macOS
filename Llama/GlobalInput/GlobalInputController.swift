@@ -40,6 +40,13 @@ final class GlobalInputController {
     }
   }
 
+  /// Registers the hotkey again if it couldn't be had, once dictation has let
+  /// go of the combo this one was after.
+  func registerHotkeyIfMissing() {
+    guard hotkey == nil else { return }
+    registerHotkey()
+  }
+
   /// Show the panel, unconditionally. Used by the "show global input"
   /// AppleScript command.
   func show() {
