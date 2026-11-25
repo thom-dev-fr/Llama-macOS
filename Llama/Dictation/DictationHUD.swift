@@ -23,6 +23,8 @@ final class DictationHUDModel {
   var phase: Phase = .listening
   /// Microphone level, from 0 to 1.
   var level: Float = 0
+  /// The text so far, from a Live Model. Empty with any other.
+  var liveText = ""
   /// Set in the last seconds before the recording stops by itself.
   var secondsLeft: Int?
   /// Buttons offered under a failure or a notice.
@@ -44,6 +46,7 @@ final class DictationHUD {
 
   func showListening() {
     model.level = 0
+    model.liveText = ""
     model.secondsLeft = nil
     show(.listening)
   }
@@ -157,6 +160,7 @@ struct DictationHUDView: View {
     switch model.phase {
     case .listening:
       LevelMeter(level: model.level)
+      liveText
       if let seconds = model.secondsLeft {
         Text("\(seconds)s left")
           .monospacedDigit()
@@ -166,7 +170,12 @@ struct DictationHUDView: View {
     case .transcribing:
       ProgressView()
         .controlSize(.small)
-      Text("Transcribing…")
+      // What's there already says as much, and is on its way out with the rest.
+      if model.liveText.isEmpty {
+        Text("Transcribing…")
+      } else {
+        liveText
+      }
 
     case .notice(let text):
       Text(text)
@@ -178,6 +187,23 @@ struct DictationHUDView: View {
       Text(text)
         .lineLimit(2)
       buttons
+    }
+  }
+
+  /// The end of the text so far: the words just said are the ones to check.
+  @ViewBuilder private var liveText: some View {
+    if !model.liveText.isEmpty {
+      ViewThatFits(in: .horizontal) {
+        Text(model.liveText)
+          .lineLimit(1)
+          .fixedSize()
+        // Three lines, scrolled to the bottom. Not `truncationMode(.head)`:
+        // over several lines it keeps the first ones and drops the middle.
+        Text(model.liveText)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(width: 400, height: 48, alignment: .bottomLeading)
+          .clipped()
+      }
     }
   }
 
