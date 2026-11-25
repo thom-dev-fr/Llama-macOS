@@ -5,8 +5,8 @@ import Foundation
 /// A fixed list rather than "every model that takes audio", because taking
 /// audio doesn't make a model transcribe it: nothing in a model's header or in
 /// the server's `/props` says it won't answer a dictated question instead of
-/// writing it down (Gemma 4 does), or drift into another language. A family is
-/// added here once it has been tried.
+/// writing it down, or drift into another language -- or how it has to be asked
+/// not to. A family is added here once it has been tried.
 enum DictationModel {
   /// How the server turns a recording into text for a given model.
   enum Route: Equatable {
@@ -14,6 +14,9 @@ enum DictationModel {
     case batch
     /// `/v1/realtime`, while the user speaks -- a Live Model.
     case live
+    /// `POST /v1/chat/completions`, once the recording is complete -- a chat
+    /// model that listens, asked to transcribe.
+    case prompted
   }
 
   /// The oldest engine dictation runs on -- the build it was tested with.
@@ -36,6 +39,8 @@ enum DictationModel {
     // French speech into English.
     case "lfm3a": .batch
     case "voxtral_rt": .live
+    // Gemma 4. Not `.batch`: asked the server's way, it answers what's said.
+    case "gemma4a": .prompted
     default: nil
     }
   }
@@ -57,4 +62,9 @@ enum DictationModel {
     "ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "it", "ja", "ko", "nl", "pl", "pt",
     "sv", "tr", "zh",
   ]
+
+  /// A language's English name.
+  static func name(ofLanguage code: String) -> String? {
+    Locale(identifier: "en").localizedString(forLanguageCode: code)
+  }
 }

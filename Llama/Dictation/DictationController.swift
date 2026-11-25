@@ -281,6 +281,10 @@ final class DictationController {
       } onCancel: {
         Task { @MainActor in session.cancel() }
       }
+    case .prompted:
+      try await waitForServer()
+      return try await Transcriber.transcribeByPrompt(
+        speech, modelId: model.id, language: UserSettings.dictationLanguage)
     case .batch, nil:
       try await waitForServer()
       return try await Transcriber.transcribe(

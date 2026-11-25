@@ -1,7 +1,8 @@
 import Foundation
 
-/// Turns a finished recording into text through the server's
-/// `/v1/audio/transcriptions`.
+/// Turns a finished recording into text, through the server's
+/// `/v1/audio/transcriptions` or, for chat models that listen,
+/// `/v1/chat/completions`.
 enum Transcriber {
   struct ServerError: LocalizedError {
     let message: String
@@ -21,10 +22,7 @@ enum Transcriber {
           "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n"
             .utf8))
     }
-    // Speech runs at about four tokens a second. A model that writes far more
-    // than was said is repeating itself (LFM3 can, on speech that does), and
-    // would go on until its context is full.
-    let maxTokens = 64 + Int(recording.duration * 10)
+    let maxTokens = maxTokens(for: recording)
     field("model", modelId)
     field("max_tokens", String(maxTokens))
     if let language { field("language", language) }
@@ -53,6 +51,78 @@ enum Transcriber {
       throw ServerError(message: "The model lost track of what was said")
     }
     return response.text
+  }
+
+  /// Transcribes `recording` by asking `modelId`, a chat model that listens.
+  ///
+  /// The wording is Google's for Gemma 4 (from its model card), plus the line on
+  /// punctuation. Where it goes matters as much: in the user message, before the
+  /// audio. After it, or as a system prompt, Gemma takes the recording for the
+  /// request -- dictate a question and it answers. It still obeys some speech
+  /// about translating ("translate this sentence: ..."), whatever it's told.
+  static func transcribeByPrompt(
+    _ recording: Recording, modelId: String, language: String?
+  ) async throws -> String {
+    let source =
+      language.flatMap(DictationModel.name(ofLanguage:)).map { "in \($0) into \($0) text" }
+      ?? "in its original language"
+    let prompt = """
+      Transcribe the following speech segment \(source). Follow these specific instructions for \
+      formatting the answer:
+      * Only output the transcription, with no newlines.
+      * When transcribing numbers, write the digits, i.e. write 1.7 and not one point seven, and \
+      write 3 instead of three.
+      * Use normal punctuation and capitalization, and end sentences with a punctuation mark.
+      """
+    let speech = recording.padded(to: 1.5)
+    return try await chat(
+      [
+        [
+          "role": "user",
+          "content": [
+            ["type": "text", "text": prompt],
+            [
+              "type": "input_audio",
+              "input_audio": ["data": speech.wav.base64EncodedString(), "format": "wav"],
+            ],
+          ],
+        ]
+      ],
+      modelId: modelId, maxTokens: maxTokens(for: recording))
+  }
+
+  /// The most a model may write about `recording`. Speech runs at about four
+  /// tokens a second. A model that writes far more than was said is repeating
+  /// itself (LFM3 can, on speech that does), and would go on until its context
+  /// is full.
+  private static func maxTokens(for recording: Recording) -> Int {
+    64 + Int(recording.duration * 10)
+  }
+
+  /// Sends `messages` and returns the answer.
+  private static func chat(
+    _ messages: [[String: Any]], modelId: String, maxTokens: Int
+  ) async throws -> String {
+    var request = URLRequest(url: try url(path: "/v1/chat/completions"))
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.timeoutInterval = 180
+    request.httpBody = try JSONSerialization.data(withJSONObject: [
+      "model": modelId,
+      "messages": messages,
+      "temperature": 0,
+      "max_tokens": maxTokens,
+      // Thinking about it takes several times longer.
+      "chat_template_kwargs": ["enable_thinking": false],
+    ])
+
+    let data = try await send(request)
+    guard let choice = try? JSONDecoder().decode(ChatResponse.self, from: data).choices.first
+    else { throw ServerError(message: "The server's answer couldn't be read") }
+    if choice.finish_reason == "length" {
+      throw ServerError(message: "The model lost track of what was said")
+    }
+    return choice.message.content ?? ""
   }
 
   /// A server endpoint's URL: loopback, and the port read live, as in
@@ -89,6 +159,15 @@ enum Transcriber {
     struct Usage: Decodable { let output_tokens: Int }
     let text: String
     let usage: Usage?
+  }
+
+  private struct ChatResponse: Decodable {
+    struct Message: Decodable { let content: String? }
+    struct Choice: Decodable {
+      let message: Message
+      let finish_reason: String?
+    }
+    let choices: [Choice]
   }
 
   private struct ErrorResponse: Decodable {

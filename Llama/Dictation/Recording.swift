@@ -51,6 +51,15 @@ struct Recording {
     return Recording(samples: Array(samples[start..<end]))
   }
 
+  /// The recording with silence around it, up to `duration`. Gemma returns
+  /// nothing for a word cut close.
+  func padded(to duration: TimeInterval) -> Recording {
+    let missing = Int(duration * Double(Self.sampleRate)) - samples.count
+    guard missing > 0 else { return self }
+    let silence = [Int16](repeating: 0, count: missing / 2)
+    return Recording(samples: silence + samples + silence)
+  }
+
   /// RMS level of `samples`, from 0 to 1.
   static func rms(_ samples: ArraySlice<Int16>) -> Float {
     guard !samples.isEmpty else { return 0 }
