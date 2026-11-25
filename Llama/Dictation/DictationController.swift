@@ -155,9 +155,12 @@ final class DictationController {
     startedAt = Date()
     hud.showListening()
     registerEscape()
-    limitTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+    let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.checkLimit() }
     }
+    // Also while the app's menu is open, as recording goes on.
+    RunLoop.main.add(timer, forMode: .common)
+    limitTimer = timer
 
     // Recording doesn't wait for the model: it loads while the user speaks.
     LlamaServer.shared.prepareModel(id: model.id)
