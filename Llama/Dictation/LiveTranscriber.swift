@@ -21,6 +21,12 @@ final class LiveTranscriber {
   private var completed = ""
   private var current = ""
   private var isFinishing = false
+  /// When the server was last heard from, or asked to finish.
+  private var lastHeard = Date()
+  /// How long the server may go without a word once the audio has ended. Not a
+  /// limit on the whole wait: all of a long recording at once takes a slow Mac
+  /// minutes, with text coming out all along.
+  private static let patience: TimeInterval = 180
   private var outcome: Result<String, Error>?
   private var waiter: CheckedContinuation<String, Error>?
 
@@ -81,19 +87,29 @@ final class LiveTranscriber {
     }
   }
 
+  /// Takes any length, a whole recording included. Sent a second at a time: the
+  /// server writes nothing until it has been through all of a message.
   func append(_ samples: [Int16]) {
-    send([
-      "type": "input_audio_buffer.append",
-      "audio": Recording.bytes(samples).base64EncodedString(),
-    ])
+    for start in stride(from: 0, to: samples.count, by: Recording.sampleRate) {
+      let end = min(start + Recording.sampleRate, samples.count)
+      send([
+        "type": "input_audio_buffer.append",
+        "audio": Recording.bytes(Array(samples[start..<end])).base64EncodedString(),
+      ])
+    }
   }
 
   /// Ends the audio and returns the whole text.
   func finish() async throws -> String {
     isFinishing = true
     send(["type": "input_audio_buffer.commit", "final": true])
+    lastHeard = Date()
     let timeout = Task { [weak self] in
-      try await Task.sleep(for: .seconds(180))
+      while let lastHeard = self?.lastHeard {
+        let left = Self.patience - Date().timeIntervalSince(lastHeard)
+        guard left > 0 else { break }
+        try await Task.sleep(for: .seconds(left))
+      }
       self?.end(with: .failure(URLError(.timedOut)))
     }
     defer { timeout.cancel() }
@@ -121,6 +137,7 @@ final class LiveTranscriber {
     while outcome == nil {
       do {
         guard case .string(let text) = try await socket.receive() else { continue }
+        lastHeard = Date()
         guard let event = try? JSONDecoder().decode(Event.self, from: Data(text.utf8)) else {
           continue
         }
