@@ -15,6 +15,11 @@ enum TextInserter {
   /// no knowing when.
   private static let restoreDelay: Duration = .milliseconds(600)
 
+  /// How long reading what's on the clipboard may take before giving up on
+  /// saving it. Some of it may not exist yet: an app can promise data and only
+  /// make it when it's read, which nothing tells beforehand.
+  private static let snapshotLimit: TimeInterval = 0.3
+
   /// Pastes `text` and returns true, or, without the permission to, leaves it
   /// on the clipboard and returns false.
   static func insert(_ text: String) -> Bool {
@@ -35,8 +40,8 @@ enum TextInserter {
 
     pressPaste()
 
-    // Couldn't be read, so it's gone either way -- the text is of more use
-    // there than nothing.
+    // Not saved, so it's gone either way -- the text is of more use there than
+    // nothing.
     guard let saved else { return true }
     Task {
       try? await Task.sleep(for: restoreDelay)
@@ -49,14 +54,23 @@ enum TextInserter {
   }
 
   /// A copy of everything on the pasteboard (the items themselves are invalid
-  /// once it changes), or nil when it can't be read: since macOS 15.4 the user
-  /// can deny an app the pasteboard, and is asked the first time it reads it.
+  /// once it changes), or nil when there's none to be had: since macOS 15.4 the
+  /// user can deny an app the pasteboard, and is asked the first time it reads
+  /// it.
+  ///
+  /// Nil too for what shouldn't be read: a password, as putting it back would
+  /// keep the password manager from clearing it later; what was copied on
+  /// another device, as it's only fetched when read; and what takes too long.
+  /// On the main thread even so: `NSPasteboard` crashes when it's used from two.
   private static func snapshot(of pasteboard: NSPasteboard) -> [NSPasteboardItem]? {
     guard let items = pasteboard.pasteboardItems else { return nil }
+    let deadline = Date().addingTimeInterval(snapshotLimit)
     var copies: [NSPasteboardItem] = []
     for item in items where !item.types.isEmpty {
+      guard unreadTypes.isDisjoint(with: item.types) else { return nil }
       let copy = NSPasteboardItem()
       for type in item.types {
+        guard Date() < deadline else { return nil }
         if let data = item.data(forType: type) { copy.setData(data, forType: type) }
       }
       guard !copy.types.isEmpty else { return nil }
@@ -64,6 +78,11 @@ enum TextInserter {
     }
     return copies
   }
+
+  /// What marks passwords (nspasteboard.org), and other devices' clipboards.
+  private static let unreadTypes: Set<NSPasteboard.PasteboardType> = [
+    .init("org.nspasteboard.ConcealedType"), .init("com.apple.is-remote-clipboard"),
+  ]
 
   private static func pressPaste() {
     // Not the shared session state: keys the user still holds -- the shortcut's
