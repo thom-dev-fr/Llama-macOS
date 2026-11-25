@@ -77,15 +77,19 @@ final class AudioRecorder {
     // With no input device the node reports an empty format, and installing a
     // tap with it raises an exception rather than an error.
     guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+      let monoFormat = AVAudioFormat(
+        standardFormatWithSampleRate: inputFormat.sampleRate, channels: 1),
       let outputFormat = AVAudioFormat(
         commonFormat: .pcmFormatInt16, sampleRate: Double(Recording.sampleRate), channels: 1,
         interleaved: true),
-      let converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+      let converter = AVAudioConverter(from: monoFormat, to: outputFormat)
     else { throw RecorderError.noMicrophone }
 
     input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
-      guard let samples = Self.convert(buffer, with: converter, to: outputFormat) else { return }
-      let levels = Self.levels(of: buffer)
+      guard let mono = Self.mixedDown(buffer, to: monoFormat),
+        let samples = Self.convert(mono, with: converter, to: outputFormat)
+      else { return }
+      let levels = Self.levels(of: mono)
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           // A chunk still in flight when its engine stopped belongs to a
@@ -140,6 +144,28 @@ final class AudioRecorder {
   }
 
   private nonisolated static let levelInterval: TimeInterval = 0.025
+
+  /// All of a buffer's channels as one. `AVAudioConverter` doesn't mix: from
+  /// stereo it keeps the first channel, and from more it makes silence. A sum
+  /// and not an average, which would fade out the one microphone plugged into
+  /// an interface with many inputs.
+  nonisolated private static func mixedDown(
+    _ buffer: AVAudioPCMBuffer, to format: AVAudioFormat
+  ) -> AVAudioPCMBuffer? {
+    let channelCount = Int(buffer.format.channelCount)
+    guard channelCount > 1 else { return buffer }
+    guard let channels = buffer.floatChannelData,
+      let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+      let mix = output.floatChannelData?[0]
+    else { return nil }
+    output.frameLength = buffer.frameLength
+    for frame in 0..<Int(buffer.frameLength) {
+      var sum: Float = 0
+      for channel in 0..<channelCount { sum += channels[channel][frame * buffer.stride] }
+      mix[frame] = min(max(sum, -1), 1)
+    }
+    return output
+  }
 
   /// The level of each `levelInterval` of a tap buffer. From the buffer as it
   /// comes: PCM16 rounds away the difference `MicrophoneOpening` goes by.
