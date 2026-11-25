@@ -887,6 +887,21 @@ class LlamaServer {
     Self.logger.info("Requested active model: \(model.displayName)")
   }
 
+  /// Starts loading a model ahead of a request the app is about to send, if it
+  /// isn't loaded already. Unlike `loadModel` this doesn't make it the last
+  /// used model -- that's the user's chat pick, and nobody picked this one to
+  /// chat with. A load that can't be started is left to the request itself,
+  /// which loads on demand.
+  func prepareModel(id: String) {
+    if !isRunning && !isLoading {
+      start()
+    }
+    guard !activeModelIds.contains(id) else { return }
+    Task {
+      _ = await api.loadModel(id: id)
+    }
+  }
+
   /// Deselects the current model in the UI.
   func unloadModel(_ model: Model) {
     // Optimistically set status to unloaded for immediate UI feedback (which

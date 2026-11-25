@@ -18,6 +18,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Llama records your voice while you dictate. It's turned into text on this Mac.</string>
 	<key>SUFeedURL</key>
 	<string>https://huggingface.co/llama-macos/appcast.xml</string>
 	<key>SUPublicEDKey</key>

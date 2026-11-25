@@ -164,6 +164,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // quick-capture that dispatches a prompt to the web UI.
     GlobalInputController.shared.start()
 
+    // Register the dictation hotkey. Does nothing until one is set in Settings.
+    DictationController.shared.start()
+
     // Ensure a usable llama binary exists, then start the server in Router Mode.
     LlamaInstallManager.shared.startServerWhenReady()
 
