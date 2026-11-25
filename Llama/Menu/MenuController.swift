@@ -625,6 +625,11 @@ final class MenuController: NSObject, NSMenuDelegate {
         string:
           "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1embeddings-openai-compatible-embeddings-api"
       )
+    case .transcription:
+      URL(
+        string:
+          "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#websocket-v1realtime-realtime-transcription"
+      )
     }
   }
 
@@ -698,13 +703,13 @@ final class MenuController: NSObject, NSMenuDelegate {
         self?.rebuildMenuIfPossible()
       }))
     }
-    // Decision and embedding models can't chat and the request builder only
-    // writes chat requests, so both rows are left off their pages -- a Chat
+    // Decision, embedding and transcription models can't chat and the request
+    // builder only writes chat requests, so both rows are left off their pages -- a Chat
     // row that opens a WebUI erroring on every message is worse than no row.
     // In Chat's place, the primary action is learning how to call one: the API
     // is the only way to use these, so the row links its docs -- the llama.cpp
     // blog post walks through a `/v1/systemone` request and response, and the
-    // server README documents `/v1/embeddings`.
+    // server README documents `/v1/embeddings` and `/v1/realtime`.
     if let howToUrl = Self.howToUseUrl(for: model.kind) {
       menu.addItem(NSMenuItem.viewItem(with: ActionItemView(
         title: "How to use", symbol: "book"
