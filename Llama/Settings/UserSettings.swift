@@ -196,6 +196,7 @@ enum UserSettings {
       setShortcut(newValue, forKey: Keys.globalInputShortcut)
       Task { @MainActor in
         GlobalInputController.shared.registerHotkey()
+        DictationController.shared.registerHotkeyIfMissing()
       }
     }
   }
@@ -209,6 +210,7 @@ enum UserSettings {
       setShortcut(newValue, forKey: Keys.dictationShortcut)
       Task { @MainActor in
         DictationController.shared.registerHotkey()
+        GlobalInputController.shared.registerHotkeyIfMissing()
       }
     }
   }
