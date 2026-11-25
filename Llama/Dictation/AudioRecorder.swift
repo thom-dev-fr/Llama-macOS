@@ -29,6 +29,8 @@ final class AudioRecorder {
   /// Follows a Bluetooth microphone as it opens. Nil with any other, which
   /// hears from its first buffer.
   private var opening: MicrophoneOpening?
+  /// The microphone's name. Can change during a recording, with the microphone.
+  private(set) var inputName: String?
 
   func start() throws {
     recording = Recording()
@@ -45,29 +47,42 @@ final class AudioRecorder {
     return recording
   }
 
-  private static var isInputBluetooth: Bool {
+  private static var defaultInput: AudioObjectID? {
     var device = AudioObjectID(kAudioObjectUnknown)
     guard
       read(
         kAudioHardwarePropertyDefaultInputDevice,
         of: AudioObjectID(kAudioObjectSystemObject), into: &device)
-    else { return false }
+    else { return nil }
+    return device
+  }
+
+  private static var defaultInputName: String? {
+    guard let device = defaultInput else { return nil }
+    var name: Unmanaged<CFString>?
+    guard read(kAudioObjectPropertyName, of: device, into: &name) else { return nil }
+    return name?.takeRetainedValue() as String?
+  }
+
+  private static var isInputBluetooth: Bool {
     var transport = UInt32(0)
-    guard read(kAudioDevicePropertyTransportType, of: device, into: &transport) else {
-      return false
-    }
+    guard let device = defaultInput,
+      read(kAudioDevicePropertyTransportType, of: device, into: &transport)
+    else { return false }
     return [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
       .contains(transport)
   }
 
-  private static func read(
-    _ selector: AudioObjectPropertySelector, of object: AudioObjectID, into value: inout UInt32
+  private static func read<Value>(
+    _ selector: AudioObjectPropertySelector, of object: AudioObjectID, into value: inout Value
   ) -> Bool {
     var address = AudioObjectPropertyAddress(
       mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
       mElement: kAudioObjectPropertyElementMain)
-    var size = UInt32(MemoryLayout<UInt32>.size)
-    return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
+    var size = UInt32(MemoryLayout<Value>.size)
+    return withUnsafeMutablePointer(to: &value) {
+      AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) == noErr
+    }
   }
 
   private func startEngine() throws {
@@ -118,6 +133,7 @@ final class AudioRecorder {
       throw error
     }
     self.engine = engine
+    inputName = Self.defaultInputName
 
     // Posted when the device or its format changes, including routinely: a
     // Bluetooth headset switches profile as its microphone comes on. Carry on

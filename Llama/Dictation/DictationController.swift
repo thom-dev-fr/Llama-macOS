@@ -18,7 +18,7 @@ final class DictationController {
     /// With the model picked when it began: the pick can change meanwhile.
     case recording(Model, handsFree: Bool)
     /// The recording is over and its text is on the way.
-    case transcribing
+    case transcribing(Model)
     /// The text couldn't be had, or there seemed to be none. The recording is
     /// kept for a retry.
     case failed(Recording, Model)
@@ -32,7 +32,7 @@ final class DictationController {
   /// The longest recording. What a model can take depends on its context --
   /// 4k tokens by default, about two and a half minutes for the hungriest --
   /// and the wait for the text grows with it.
-  private static let maxDuration: TimeInterval = 120
+  static let maxDuration: TimeInterval = 120
   private static let countdown: TimeInterval = 10
   /// How long the microphone may take to open before the HUD says it's waiting.
   private static let slowMicrophone: TimeInterval = 0.4
@@ -46,6 +46,7 @@ final class DictationController {
   /// Live only during a dictation, so Escape belongs to the app in front the
   /// rest of the time.
   private var escapeHotkeys: [GlobalHotkey] = []
+  private var modelStatusObserver: NSObjectProtocol?
 
   private var pressedAt = Date.distantPast
   private var startedAt = Date.distantPast
@@ -53,6 +54,8 @@ final class DictationController {
   private var transcription: Task<Void, Never>?
   /// The session of a recording in progress with a Live Model.
   private var live: LiveTranscriber?
+  /// Waits for the user to allow pasting, in System Settings.
+  private var accessWait: Task<Void, Never>?
 
   /// The text of the last dictation, for when it was pasted where nothing takes
   /// text -- which can't be told from here. In memory only, until the next one.
@@ -60,6 +63,11 @@ final class DictationController {
 
   func start() {
     registerHotkey()
+    modelStatusObserver = NotificationCenter.default.addObserver(
+      forName: .LBServerStateDidChange, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.updateStep() }
+    }
     recorder.onChunk = { [weak self] in self?.didRecord($0) }
     recorder.onFailure = { [weak self] in self?.recordingDidFail($0) }
   }
@@ -108,6 +116,7 @@ final class DictationController {
     guard case .recording(let model, handsFree: false) = state else { return }
     if Date().timeIntervalSince(pressedAt) < Self.tapLimit {
       state = .recording(model, handsFree: true)
+      hud.model.isHandsFree = true
     } else {
       finish(with: model)
     }
@@ -118,10 +127,10 @@ final class DictationController {
   private func begin() {
     // Starting over drops a recording kept for a retry.
     state = .idle
-    hud.hide()
+    hideHUD()
 
     guard DictationModel.isEngineSupported else {
-      hud.showNotice("Dictation needs llama.cpp \(DictationModel.minEngine.tag) or newer")
+      hud.show(Self.engineMessage, for: .seconds(8))
       return
     }
     // Nothing is picked by default: the right model depends on languages and
@@ -134,20 +143,10 @@ final class DictationController {
     case .authorized:
       break
     case .notDetermined:
-      // Asked the first time it's needed. The user has let go of the shortcut
-      // by the time they answer, so the dictation itself waits for the next
-      // press.
-      AVCaptureDevice.requestAccess(for: .audio) { _ in }
+      offerMicrophone()
       return
     default:
-      hud.showNotice(
-        "Llama can't use the microphone",
-        actions: [
-          .init(title: "Open Settings") { [weak self] in
-            self?.hud.hide()
-            DictationPermissions.openMicrophoneSettings()
-          }
-        ])
+      reportMicrophoneOff()
       return
     }
 
@@ -155,13 +154,19 @@ final class DictationController {
       try recorder.start()
     } catch {
       logger.error("Could not record: \(error.localizedDescription, privacy: .public)")
-      hud.showNotice(error.localizedDescription)
+      hud.show(
+        .init(
+          title: error.localizedDescription,
+          // Any other error comes from the system, which doesn't say what to do.
+          help: error is AudioRecorder.RecorderError
+            ? "Connect one, then use the shortcut again." : nil),
+        for: .seconds(4))
       return
     }
     state = .recording(model, handsFree: false)
     startedAt = Date()
-    hud.showListening()
     registerEscape()
+    hud.showListening(isCancelable: canCancel, modelName: Self.name(of: model))
     let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.checkLimit() }
     }
@@ -196,15 +201,16 @@ final class DictationController {
       // The limit is on what's recorded, not on the wait for it.
       startedAt = Date()
     }
-    // -50 dB to -15 dB, the range speech moves in, across the meter.
-    let decibels = 20 * log10(max(Recording.rms(samples[...]), 0.000_01))
-    hud.model.level = min(max((decibels + 50) / 35, 0), 1)
+    hud.model.append(level: Recording.meterLevel(samples[...]))
   }
 
   private func checkLimit() {
     guard case .recording(let model, _) = state else { return }
     let elapsed = Date().timeIntervalSince(startedAt)
-    if !recorder.isLive, elapsed > Self.slowMicrophone {
+    if recorder.isLive {
+      hud.model.duration = elapsed
+    } else if elapsed > Self.slowMicrophone {
+      hud.model.inputName = recorder.inputName
       hud.model.isMicrophoneSlow = true
     }
     let left = Self.maxDuration - elapsed
@@ -226,7 +232,8 @@ final class DictationController {
   /// Ends the recording and turns it into text.
   private func finish(with model: Model) {
     endRecording()
-    state = .transcribing
+    state = .transcribing(model)
+    hud.model.step = hud.model.liveText.isEmpty ? Self.loadingStep(for: model) : .finishing
     hud.showTranscribing()
     transcription = Task { [weak self] in
       try? await Task.sleep(for: Self.tail)
@@ -249,6 +256,12 @@ final class DictationController {
     live = nil
     _ = recorder.stop()
     finishDictation()
+    hideHUD()
+  }
+
+  private func hideHUD() {
+    accessWait?.cancel()
+    accessWait = nil
     hud.hide()
   }
 
@@ -269,6 +282,24 @@ final class DictationController {
     if escapeHotkeys.isEmpty {
       logger.error("Failed to register Escape -- dictation can't be canceled with it")
     }
+  }
+
+  private var canCancel: Bool { !escapeHotkeys.isEmpty }
+
+  // MARK: - Progress
+
+  private static func name(of model: Model) -> String {
+    ModelIdParser.plainName(model.id, showTags: false)
+  }
+
+  private static func loadingStep(for model: Model) -> DictationHUDModel.Step {
+    LlamaServer.shared.isActive(model: model) ? .transcribing : .loadingModel
+  }
+
+  /// The model's status is polled, so this is up to a second late.
+  private func updateStep() {
+    guard case .transcribing(let model) = state, hud.model.step == .loadingModel else { return }
+    hud.model.step = Self.loadingStep(for: model)
   }
 
   // MARK: - Text
@@ -317,6 +348,7 @@ final class DictationController {
         speech, modelId: model.id, language: UserSettings.dictationLanguage,
         vocabulary: UserSettings.dictationVocabulary)
       guard UserSettings.dictationRewrites, DictationModel.rewrites(model) else { return text }
+      hud.model.step = .rewriting
       return await Rewriter.rewrite(
         text, modelId: model.id, instructions: UserSettings.dictationRewritePrompt)
     case .batch, nil:
@@ -340,56 +372,174 @@ final class DictationController {
   private func reportNothingHeard(in recording: Recording, model: Model, isRetry: Bool) {
     finishDictation()
     guard !isRetry, recording.trimmedToSpeech(leniently: true) != nil else {
-      hud.showNotice("Nothing heard")
+      showNothingHeard()
       return
     }
     state = .failed(recording, model)
-    hud.showNotice(
-      "Nothing heard", actions: [.init(title: "Transcribe anyway") { [weak self] in self?.retry() }]
-    )
+    // Until it's answered, as a failure: once gone, the recording couldn't be
+    // reached. And no word of the shortcut, which would drop it.
+    hud.show(
+      .init(
+        title: "Nothing heard", recording: recording,
+        actions: [
+          .init(title: "Dismiss") { [weak self] in self?.cancel() },
+          .init(title: "Transcribe anyway") { [weak self] in self?.retry() },
+        ]))
+  }
+
+  private func showNothingHeard() {
+    hud.show(
+      .init(
+        title: "Nothing heard",
+        help: UserSettings.dictationShortcut.map { "Use \($0.displayString) to try again." }),
+      for: .seconds(3))
   }
 
   private func deliver(_ text: String) {
     finishDictation()
     guard !text.isEmpty else {
-      hud.showNotice("Nothing heard")
+      showNothingHeard()
       return
     }
     lastText = text
-    if TextInserter.insert(text) {
-      hud.hide()
-    } else {
-      hud.showNotice(
-        "Copied, press ⌘V",
-        actions: [
-          .init(title: "Paste automatically…") { [weak self] in
-            self?.hud.hide()
-            DictationPermissions.requestAccessibility()
-          }
-        ])
+    hideHUD()
+    insert(text)
+  }
+
+  private func insert(_ text: String) {
+    switch TextInserter.insert(text) {
+    case .pasted:
+      break
+    case .pastedOverClipboard:
+      hud.show(
+        .init(
+          title: "Your clipboard now holds this text",
+          help: "What you had copied couldn't be kept."),
+        for: .seconds(4))
+    case .copied:
+      hud.show(
+        .init(
+          symbol: .success, title: "Copied", text: text,
+          actions: [
+            .init(title: "Dismiss") { [weak self] in self?.hideHUD() },
+            .init(title: "Paste automatically…") { [weak self] in self?.offerAccessibility(text) },
+          ]),
+        for: .seconds(12))
     }
   }
 
   private func fail(_ message: String, recording: Recording, model: Model) {
     finishDictation()
     state = .failed(recording, model)
-    hud.showFailure(
-      message,
-      actions: [
-        .init(title: "Retry") { [weak self] in self?.retry() },
-        .init(title: "Dismiss") { [weak self] in self?.cancel() },
-      ])
+    hud.show(
+      .init(
+        symbol: .warning, title: message, recording: recording,
+        actions: [
+          .init(title: "Dismiss") { [weak self] in self?.cancel() },
+          .init(title: "Retry") { [weak self] in self?.retry() },
+        ]))
   }
 
   private func retry() {
     guard case .failed(let recording, let model) = state else { return }
-    state = .transcribing
-    hud.showTranscribing()
+    state = .transcribing(model)
     registerEscape()
+    hud.model.step = Self.loadingStep(for: model)
+    hud.showTranscribing(recording, isCancelable: canCancel, modelName: Self.name(of: model))
     LlamaServer.shared.prepareModel(id: model.id)
     transcription = Task { [weak self] in
       await self?.transcribe(recording, with: model, isRetry: true)
     }
+  }
+
+  // MARK: - Permissions
+
+  /// Asks for the microphone the first time it's needed, saying why before
+  /// macOS does. The dictation itself waits for the next press: the user has
+  /// let go of the shortcut by the time they answer.
+  private func offerMicrophone() {
+    hud.show(
+      .init(
+        title: "Let Llama use the microphone",
+        help: "macOS will ask. Your voice is turned into text on this Mac and never saved.",
+        actions: [
+          .init(title: "Not now") { [weak self] in self?.hideHUD() },
+          .init(title: "Continue") { [weak self] in
+            self?.hideHUD()
+            Task { await self?.requestMicrophone() }
+          },
+        ]))
+  }
+
+  private func requestMicrophone() async {
+    guard await AVCaptureDevice.requestAccess(for: .audio), case .idle = state else { return }
+    hud.show(
+      .init(
+        symbol: .success, title: "Ready to dictate",
+        help: UserSettings.dictationShortcut.map {
+          "Hold \($0.displayString) while you speak, or tap it to start and again to stop."
+        }),
+      for: .seconds(6))
+  }
+
+  private func reportMicrophoneOff() {
+    hud.show(
+      .init(
+        symbol: .microphoneOff, title: "Llama can't use the microphone",
+        help: "Allow it in System Settings, then use the shortcut again.",
+        actions: [
+          .init(title: "Dismiss") { [weak self] in self?.hideHUD() },
+          .init(title: "Open Settings") { [weak self] in
+            self?.hideHUD()
+            DictationPermissions.openMicrophoneSettings()
+          },
+        ]))
+  }
+
+  /// Asks to be allowed to paste, and stays until the user has answered:
+  /// macOS's own words for it don't say what it's for. `text` is on the
+  /// clipboard meanwhile.
+  private func offerAccessibility(_ text: String) {
+    DictationPermissions.requestAccessibility()
+    hud.show(
+      .init(
+        symbol: .success, title: "Copied",
+        help: "Waiting for access. Turn on Llama in Accessibility. macOS calls it "
+          + "“controlling this computer”; Llama only presses ⌘V.",
+        text: text,
+        actions: [.init(title: "I'll press ⌘V myself") { [weak self] in self?.hideHUD() }]))
+    accessWait?.cancel()
+    // Nothing announces the change, and the app isn't in front when it's made.
+    accessWait = Task { [weak self] in
+      while !DictationPermissions.canInsert {
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
+      }
+      self?.hud.show(
+        .init(
+          symbol: .success, title: "Access allowed",
+          help: "The next dictation is pasted for you."),
+        for: .seconds(4))
+    }
+  }
+
+  // MARK: - Messages
+
+  /// What's wrong with the engine, and what to do about it as far as it can be
+  /// told from where it comes from (see `LoadFailureView`).
+  private static var engineMessage: DictationHUDModel.Message {
+    let install = LlamaInstallManager.shared
+    guard install.currentVersion != nil else {
+      return .init(title: "llama.cpp isn't ready", help: "Try again in a moment.")
+    }
+    let howTo =
+      switch install.currentOrigin {
+      case .managed: "Restart Llama to update it."
+      case .brew: "Update it with “brew upgrade llama.cpp”, then restart Llama."
+      case .external: "Update it, then restart Llama."
+      }
+    return .init(
+      title: "Dictation needs llama.cpp \(DictationModel.minEngine.tag) or newer", help: howTo)
   }
 
   private static func message(for error: Error) -> String {
