@@ -21,6 +21,10 @@ final class DictationHUDModel {
   }
 
   var phase: Phase = .listening
+  /// Whether the microphone is delivering sound, so it's time to speak.
+  var isMicrophoneLive = false
+  /// Set when the microphone is taking long enough to open to say so.
+  var isMicrophoneSlow = false
   /// Microphone level, from 0 to 1.
   var level: Float = 0
   /// The text so far, from a Live Model. Empty with any other.
@@ -45,6 +49,8 @@ final class DictationHUD {
   private var hideTask: Task<Void, Never>?
 
   func showListening() {
+    model.isMicrophoneLive = false
+    model.isMicrophoneSlow = false
     model.level = 0
     model.liveText = ""
     model.secondsLeft = nil
@@ -159,7 +165,11 @@ struct DictationHUDView: View {
   @ViewBuilder private var content: some View {
     switch model.phase {
     case .listening:
-      LevelMeter(level: model.level)
+      LevelMeter(level: model.level, isLive: model.isMicrophoneLive)
+      if model.isMicrophoneSlow && !model.isMicrophoneLive {
+        Text("Opening microphone…")
+          .foregroundStyle(.secondary)
+      }
       liveText
       if let seconds = model.secondsLeft {
         Text("\(seconds)s left")
@@ -215,9 +225,11 @@ struct DictationHUDView: View {
   }
 }
 
-/// A row of bars that rise with the microphone level.
+/// A row of bars that rise with the microphone level. Grey until there is one,
+/// since red says speak.
 private struct LevelMeter: View {
   let level: Float
+  let isLive: Bool
 
   /// Each bar's share of the level: taller in the middle.
   private static let weights: [CGFloat] = [0.45, 0.75, 1, 0.75, 0.45]
@@ -226,13 +238,13 @@ private struct LevelMeter: View {
     HStack(spacing: 3) {
       ForEach(Self.weights.indices, id: \.self) { index in
         Capsule()
-          .fill(Color.red)
+          .fill(isLive ? Color.red : Color.secondary.opacity(0.5))
           .frame(width: 3, height: 4 + 14 * CGFloat(level) * Self.weights[index])
       }
     }
     .frame(height: 18)
     .animation(.easeOut(duration: 0.1), value: level)
     .accessibilityElement()
-    .accessibilityLabel("Listening")
+    .accessibilityLabel(isLive ? "Listening" : "Opening microphone")
   }
 }
