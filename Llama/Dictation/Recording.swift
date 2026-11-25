@@ -12,6 +12,29 @@ struct Recording {
 
   var duration: TimeInterval { Double(samples.count) / Double(Self.sampleRate) }
 
+  /// How long the user had to speak: not counting the wait for the microphone.
+  var openDuration: TimeInterval {
+    Double(samples.count - openedAt) / Double(Self.sampleRate)
+  }
+
+  /// The recording's level over time, cut into `count` values from 0 to 1.
+  func meterLevels(count: Int) -> [Float] {
+    let open = samples[openedAt...]
+    guard count > 0, open.count >= count else { return [] }
+    return (0..<count).map { index in
+      let start = open.startIndex + open.count * index / count
+      let end = open.startIndex + open.count * (index + 1) / count
+      return Self.meterLevel(open[start..<end])
+    }
+  }
+
+  /// The level of `samples` as a meter shows it, from 0 to 1: -50 dB to -15 dB,
+  /// the range speech moves in.
+  static func meterLevel(_ samples: ArraySlice<Int16>) -> Float {
+    let decibels = 20 * log10(max(rms(samples), 0.000_01))
+    return min(max((decibels + 50) / 35, 0), 1)
+  }
+
   /// The recording cut down to its speech, or nil when there is none.
   ///
   /// Models can't be trusted with silence: given three seconds of it, LFM3
