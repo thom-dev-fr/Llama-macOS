@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import os.log
 
 /// Records the system's default microphone as 16 kHz mono PCM16.
@@ -23,9 +24,16 @@ final class AudioRecorder {
   private var engine: AVAudioEngine?
   private var configObserver: NSObjectProtocol?
   private(set) var recording = Recording()
+  /// Whether the microphone hears the user yet. What's said until then is lost.
+  private(set) var isLive = false
+  /// Follows a Bluetooth microphone as it opens. Nil with any other, which
+  /// hears from its first buffer.
+  private var opening: MicrophoneOpening?
 
   func start() throws {
     recording = Recording()
+    isLive = false
+    opening = Self.isInputBluetooth ? MicrophoneOpening() : nil
     try startEngine()
   }
 
@@ -35,6 +43,31 @@ final class AudioRecorder {
   func stop() -> Recording {
     stopEngine()
     return recording
+  }
+
+  private static var isInputBluetooth: Bool {
+    var device = AudioObjectID(kAudioObjectUnknown)
+    guard
+      read(
+        kAudioHardwarePropertyDefaultInputDevice,
+        of: AudioObjectID(kAudioObjectSystemObject), into: &device)
+    else { return false }
+    var transport = UInt32(0)
+    guard read(kAudioDevicePropertyTransportType, of: device, into: &transport) else {
+      return false
+    }
+    return [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
+      .contains(transport)
+  }
+
+  private static func read(
+    _ selector: AudioObjectPropertySelector, of object: AudioObjectID, into value: inout UInt32
+  ) -> Bool {
+    var address = AudioObjectPropertyAddress(
+      mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
   }
 
   private func startEngine() throws {
@@ -52,11 +85,16 @@ final class AudioRecorder {
 
     input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
       guard let samples = Self.convert(buffer, with: converter, to: outputFormat) else { return }
+      let levels = Self.levels(of: buffer)
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           // A chunk still in flight when its engine stopped belongs to a
           // recording that has already been handed over.
           guard let self, self.engine === engine else { return }
+          // Only holds back the signal to speak: nothing is left out of the
+          // recording.
+          self.opening?.hear(levels, interval: Self.levelInterval)
+          self.isLive = self.opening?.isOpen ?? true
           self.recording.samples.append(contentsOf: samples)
           self.onChunk?(samples)
         }
@@ -99,6 +137,22 @@ final class AudioRecorder {
     engine?.inputNode.removeTap(onBus: 0)
     engine?.stop()
     engine = nil
+  }
+
+  private nonisolated static let levelInterval: TimeInterval = 0.025
+
+  /// The level of each `levelInterval` of a tap buffer. From the buffer as it
+  /// comes: PCM16 rounds away the difference `MicrophoneOpening` goes by.
+  nonisolated private static func levels(of buffer: AVAudioPCMBuffer) -> [Float] {
+    let size = Int(buffer.format.sampleRate * levelInterval)
+    let count = Int(buffer.frameLength)
+    guard size > 0, let channel = buffer.floatChannelData?[0] else { return [] }
+    return stride(from: 0, to: count, by: size).map { start in
+      let end = min(start + size, count)
+      var sum: Float = 0
+      for index in start..<end { sum += channel[index] * channel[index] }
+      return (sum / Float(end - start)).squareRoot()
+    }
   }
 
   /// Converts one tap buffer. Runs on the audio thread; the converter carries

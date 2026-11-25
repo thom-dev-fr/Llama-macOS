@@ -32,6 +32,8 @@ final class DictationController {
   /// and the wait for the text grows with it.
   private static let maxDuration: TimeInterval = 120
   private static let countdown: TimeInterval = 10
+  /// How long the microphone may take to open before the HUD says it's waiting.
+  private static let slowMicrophone: TimeInterval = 0.4
 
   private let logger = Logger(subsystem: Logging.subsystem, category: "Dictation")
   private let hud = DictationHUD()
@@ -176,7 +178,12 @@ final class DictationController {
   private func didRecord(_ samples: [Int16]) {
     // Not only while recording: the tail is part of the dictation too.
     live?.append(samples)
-    guard case .recording = state else { return }
+    guard case .recording = state, recorder.isLive else { return }
+    if !hud.model.isMicrophoneLive {
+      hud.model.isMicrophoneLive = true
+      // The limit is on what's recorded, not on the wait for it.
+      startedAt = Date()
+    }
     // -50 dB to -15 dB, the range speech moves in, across the meter.
     let decibels = 20 * log10(max(Recording.rms(samples[...]), 0.000_01))
     hud.model.level = min(max((decibels + 50) / 35, 0), 1)
@@ -184,7 +191,11 @@ final class DictationController {
 
   private func checkLimit() {
     guard case .recording = state else { return }
-    let left = Self.maxDuration - Date().timeIntervalSince(startedAt)
+    let elapsed = Date().timeIntervalSince(startedAt)
+    if !recorder.isLive, elapsed > Self.slowMicrophone {
+      hud.model.isMicrophoneSlow = true
+    }
+    let left = Self.maxDuration - elapsed
     if left <= 0 {
       finish()
     } else if left <= Self.countdown {
@@ -243,6 +254,9 @@ final class DictationController {
         combo: GlobalHotkey.Combo(keyCode: kVK_Escape, modifiers: $0),
         handler: { [weak self] in MainActor.assumeIsolated { self?.cancel() } }
       )
+    }
+    if escapeHotkeys.isEmpty {
+      logger.error("Failed to register Escape -- dictation can't be canceled with it")
     }
   }
 
