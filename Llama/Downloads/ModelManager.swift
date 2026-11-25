@@ -630,6 +630,14 @@ class ModelManager: NSObject, URLSessionDataDelegate {
   private func generatedModelSections() -> [UserModelOverrides.Section] {
     var sections: [UserModelOverrides.Section] = []
 
+    // Speculative decoding from n-grams, for every model -- `[*]` applies to
+    // all sections, including ones only `models.user.ini` defines. Here rather
+    // than as a `llama serve` flag, because the router lets its own flags win
+    // over a model's section, so a model couldn't opt out.
+    var shared = UserModelOverrides.Section(name: "*", pairs: [])
+    shared.set("spec-default", "true")
+    sections.append(shared)
+
     // Enable larger batch size for better performance on high-memory devices (>=32 GB RAM)
     let useLargeBatch = Double(SystemMemory.memoryMb) / 1024.0 >= 32.0
 
@@ -675,6 +683,12 @@ class ModelManager: NSObject, URLSessionDataDelegate {
       // in a chat picker. Untagged models -- written by earlier app versions
       // -- were all chat models, so clients can read a missing tag as `chat`.
       section.set("tags", model.kind.rawValue)
+
+      // With speculation on, llama-server crashes at the first audio of a
+      // realtime transcription (seen on b12652).
+      if model.kind == .transcription {
+        section.set("spec-default", "false")
+      }
 
       // llama-server only serves `/v1/embeddings` for a model started with
       // `--embeddings`. The flag also restricts the instance to embedding
