@@ -5,6 +5,7 @@ struct DictationSettingsView: View {
   @State private var shortcut = UserSettings.dictationShortcut
   @State private var modelId = UserSettings.dictationModelId
   @State private var language = UserSettings.dictationLanguage
+  @State private var vocabulary = UserSettings.dictationVocabulary.joined(separator: ", ")
   @State private var models = DictationModel.eligible
   @State private var isEngineSupported = DictationModel.isEngineSupported
   @State private var canRecord = DictationPermissions.canRecord
@@ -39,6 +40,7 @@ struct DictationSettingsView: View {
       Section {
         modelRow
         if !models.isEmpty { languageRow }
+        if let selectedModel, DictationModel.takesVocabulary(selectedModel) { vocabularyRow }
       }
 
       Section {
@@ -171,6 +173,31 @@ struct DictationSettingsView: View {
   /// In English, like the rest of the app.
   private static func name(ofLanguage code: String) -> String {
     DictationModel.name(ofLanguage: code) ?? code
+  }
+
+  // MARK: - Vocabulary
+
+  /// Shown only for a model that takes one, unlike the language: that one can
+  /// look ignored, while nobody misses a setting they never filled in.
+  private var vocabularyRow: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      SettingRow(
+        title: "Vocabulary",
+        description: "Names and terms to spell right, separated by commas."
+      ) { EmptyView() }
+
+      TextField("", text: $vocabulary, prompt: Text("Hugging Face, Qwen3"), axis: .vertical)
+        .labelsHidden()
+        .lineLimit(2...5)
+        .textFieldStyle(.roundedBorder)
+        .onChange(of: vocabulary) { _, newValue in
+          UserSettings.dictationVocabulary =
+            newValue
+            .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        }
+    }
   }
 
   // MARK: - Shortcut

@@ -284,7 +284,8 @@ final class DictationController {
     case .prompted:
       try await waitForServer()
       return try await Transcriber.transcribeByPrompt(
-        speech, modelId: model.id, language: UserSettings.dictationLanguage)
+        speech, modelId: model.id, language: UserSettings.dictationLanguage,
+        vocabulary: UserSettings.dictationVocabulary)
     case .batch, nil:
       try await waitForServer()
       return try await Transcriber.transcribe(

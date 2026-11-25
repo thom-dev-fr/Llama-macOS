@@ -61,12 +61,12 @@ enum Transcriber {
   /// request -- dictate a question and it answers. It still obeys some speech
   /// about translating ("translate this sentence: ..."), whatever it's told.
   static func transcribeByPrompt(
-    _ recording: Recording, modelId: String, language: String?
+    _ recording: Recording, modelId: String, language: String?, vocabulary: [String]
   ) async throws -> String {
     let source =
       language.flatMap(DictationModel.name(ofLanguage:)).map { "in \($0) into \($0) text" }
       ?? "in its original language"
-    let prompt = """
+    var prompt = """
       Transcribe the following speech segment \(source). Follow these specific instructions for \
       formatting the answer:
       * Only output the transcription, with no newlines.
@@ -74,6 +74,10 @@ enum Transcriber {
       write 3 instead of three.
       * Use normal punctuation and capitalization, and end sentences with a punctuation mark.
       """
+    if !vocabulary.isEmpty {
+      prompt +=
+        "\n* These words may come up, spelled like this: \(vocabulary.joined(separator: ", "))."
+    }
     let speech = recording.padded(to: 1.5)
     return try await chat(
       [
