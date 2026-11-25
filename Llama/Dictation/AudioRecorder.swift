@@ -122,6 +122,18 @@ final class AudioRecorder {
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.restartEngine() }
     }
+
+    // Starting blocks for a while, which is also when a headset switches
+    // profile: a change during that time stopped the engine before anyone was
+    // listening.
+    if !engine.isRunning {
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.engine === engine else { return }
+          self.restartEngine()
+        }
+      }
+    }
   }
 
   private func restartEngine() {
