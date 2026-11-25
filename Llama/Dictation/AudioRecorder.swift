@@ -97,9 +97,14 @@ final class AudioRecorder {
           guard let self, self.engine === engine else { return }
           // Only holds back the signal to speak: nothing is left out of the
           // recording.
+          let wasLive = self.isLive
           self.opening?.hear(levels, interval: Self.levelInterval)
           self.isLive = self.opening?.isOpen ?? true
           self.recording.samples.append(contentsOf: samples)
+          // The buffer it opens in counts as before: it's partly silence.
+          if let opening = self.opening, !opening.isOpen || !wasLive {
+            self.recording.openedAt = self.recording.samples.count
+          }
           self.onChunk?(samples)
         }
       }

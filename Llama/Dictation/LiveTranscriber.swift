@@ -24,6 +24,9 @@ final class LiveTranscriber {
   private var outcome: Result<String, Error>?
   private var waiter: CheckedContinuation<String, Error>?
 
+  /// The text so far.
+  var text: String { completed + current }
+
   /// `onText` gets the whole text so far each time it grows.
   init(modelId: String, onText: @escaping (String) -> Void) {
     self.modelId = modelId
@@ -132,11 +135,11 @@ final class LiveTranscriber {
     switch event.type {
     case "conversation.item.input_audio_transcription.delta":
       current += event.delta ?? ""
-      onText(completed + current)
+      onText(text)
     case "conversation.item.input_audio_transcription.completed":
       completed += event.transcript ?? current
       current = ""
-      onText(completed)
+      onText(text)
       if isFinishing { end(with: .success(completed)) }
     case "error":
       end(
