@@ -838,13 +838,12 @@ enum HFCache {
       metadata?.hasEmbeddedMTPHead
       ?? fileHasMTPHead(URL(fileURLWithPath: filename).lastPathComponent)
 
-    // Decision and embedding models don't chat -- they answer `/v1/systemone`
-    // and `/v1/embeddings`. The menu hides chat actions for them, and
-    // `models.ini` tags them apart and turns embeddings on (see
-    // `ModelManager.generatedModelSections`).
-    // An unparseable header reads as a chat model -- the behavior every model
-    // had before kinds existed.
-    let kind = metadata?.kind ?? .chat
+    let projector = mmprojFile.flatMap { GGUFMetadata.read(path: $0) }
+    let audioProjector = projector?.audioProjectorType
+    // Voxtral Realtime looks like a chat model in the main weights.
+    let kind: ModelKind =
+      audioProjector.map(GGUFMetadata.transcriptionProjectors.contains) == true
+      ? .transcription : (metadata?.kind ?? .chat)
     // Models llama.cpp takes in one batch per input (see
     // `ResolvedPaths.batchesWholeInput`): embedding models, and the decision
     // types it scores from the embeddings output in a single pass.
@@ -866,9 +865,10 @@ enum HFCache {
       // What the projector takes -- images, audio or both -- for the row's
       // markers. When its header can't be read, assume images: the common
       // case, and how a projector was read before its header was checked.
-      scannedMediaInputs: mmprojFile.map {
-        GGUFMetadata.read(path: $0)?.projectorInputs ?? Model.MediaInputs(image: true, audio: false)
+      scannedMediaInputs: mmprojFile.map { _ in
+        projector?.projectorInputs ?? Model.MediaInputs(image: true, audio: false)
       },
+      scannedAudioProjector: audioProjector,
       kind: kind
     )
 

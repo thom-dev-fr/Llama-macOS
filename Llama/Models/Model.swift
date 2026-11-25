@@ -51,10 +51,17 @@ struct Model: Identifiable, Codable {
   /// read a file it hasn't downloaded, and carries the sidecar in `mmprojUrl`
   /// instead. Read it through `hasVisionSupport` / `hasAudioInput`.
   let scannedMediaInputs: MediaInputs?
+  /// The projector's audio encoder type (`lfm3a`, `voxtral_rt`, ...), read from
+  /// its header by the cache scan. Nil when the model takes no audio, and for
+  /// download placeholders. Unlike `hasAudioInput` it says which model family
+  /// is listening, which decides what dictation can ask of it (see
+  /// `DictationModel`).
+  let scannedAudioProjector: String?
   /// What the model does, which decides how it's served and offered: a chat
   /// model generates text; a decision model scores the options of typed
   /// questions through `/v1/systemone`; an embedding model turns input into
-  /// vectors through `/v1/embeddings`. Read from the GGUF header by the cache
+  /// vectors through `/v1/embeddings`; a transcription model turns speech into
+  /// text as it's spoken, through `/v1/realtime`. Read from the GGUF header by the cache
   /// scan (see `GGUFMetadata.kind`); the deeplink path can't know it before the
   /// file is on disk, so it leaves this `.chat`.
   let kind: ModelKind
@@ -71,6 +78,7 @@ struct Model: Identifiable, Codable {
     draftUrl: URL? = nil,
     scannedDraftHead: DraftHead? = nil,
     scannedMediaInputs: MediaInputs? = nil,
+    scannedAudioProjector: String? = nil,
     kind: ModelKind = .chat
   ) {
     self.id = id
@@ -84,6 +92,7 @@ struct Model: Identifiable, Codable {
     self.draftUrl = draftUrl
     self.scannedDraftHead = scannedDraftHead
     self.scannedMediaInputs = scannedMediaInputs
+    self.scannedAudioProjector = scannedAudioProjector
     self.kind = kind
   }
 
@@ -111,6 +120,7 @@ struct Model: Identifiable, Codable {
       ?? legacy.decodeIfPresent(URL.self, forKey: .mtpUrl)
     scannedDraftHead = try c.decodeIfPresent(DraftHead.self, forKey: .scannedDraftHead)
     scannedMediaInputs = try c.decodeIfPresent(MediaInputs.self, forKey: .scannedMediaInputs)
+    scannedAudioProjector = try c.decodeIfPresent(String.self, forKey: .scannedAudioProjector)
     kind = try c.decodeIfPresent(ModelKind.self, forKey: .kind) ?? .chat
   }
 
@@ -246,6 +256,7 @@ enum ModelKind: String, Codable {
   case chat
   case decision
   case embedding
+  case transcription
 
   /// The row chip for a model that can't chat; nil for chat models, which are
   /// the default and need no label.
@@ -254,6 +265,7 @@ enum ModelKind: String, Codable {
     case .chat: nil
     case .decision: "Decision"
     case .embedding: "Embedding"
+    case .transcription: "Transcription"
     }
   }
 }

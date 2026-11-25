@@ -82,8 +82,7 @@ struct GGUFMetadata {
   /// `clef`) -- which of llama.cpp's scoring schemes it uses. Nil when the
   /// key is absent or isn't a string.
   var decisionType: String? {
-    if case .string(let type) = value(forKeySuffix: ".decision.type") { return type }
-    return nil
+    string(forKeySuffix: ".decision.type")
   }
 
   /// Whether this is an embedding model, per its `<arch>.pooling_type` key --
@@ -114,7 +113,21 @@ struct GGUFMetadata {
       audio: bool(forKeySuffix: "clip.has_audio_encoder") ?? false)
   }
 
+  /// Audio-only projectors can store their type under the unnamespaced key.
+  var audioProjectorType: String? {
+    guard projectorInputs.audio else { return nil }
+    return string(forKeySuffix: "clip.audio.projector_type")
+      ?? string(forKeySuffix: "clip.projector_type")
+  }
+
+  static let transcriptionProjectors: Set<String> = ["voxtral_rt"]
+
   // MARK: - Lookups
+
+  private func string(forKeySuffix keySuffix: String) -> String? {
+    if case .string(let value) = value(forKeySuffix: keySuffix) { return value }
+    return nil
+  }
 
   /// The value of the first key ending in `keySuffix`, or nil when there's no
   /// such key.
