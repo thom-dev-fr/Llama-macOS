@@ -47,6 +47,8 @@ final class DictationController {
   private var startedAt = Date.distantPast
   private var limitTimer: Timer?
   private var transcription: Task<Void, Never>?
+  /// The session of a recording in progress with a Live Model.
+  private var live: LiveTranscriber?
 
   /// The text of the last dictation, for when it was pasted where nothing takes
   /// text -- which can't be told from here. In memory only, until the next one.
@@ -155,9 +157,25 @@ final class DictationController {
 
     // Recording doesn't wait for the model: it loads while the user speaks.
     LlamaServer.shared.prepareModel(id: model.id)
+    if DictationModel.route(for: model) == .live {
+      live = startLive(with: model)
+    }
+  }
+
+  private func startLive(with model: Model) -> LiveTranscriber {
+    let live = LiveTranscriber(modelId: model.id) { [weak self] text in
+      self?.hud.model.liveText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    Task { [weak self] in
+      try? await self?.waitForServer()
+      live.connect()
+    }
+    return live
   }
 
   private func didRecord(_ samples: [Int16]) {
+    // Not only while recording: the tail is part of the dictation too.
+    live?.append(samples)
     guard case .recording = state else { return }
     // -50 dB to -15 dB, the range speech moves in, across the meter.
     let decibels = 20 * log10(max(Recording.rms(samples[...]), 0.000_01))
@@ -177,6 +195,8 @@ final class DictationController {
   private func recordingDidFail(_ error: Error) {
     guard case .recording = state, let model = DictationModel.selected else { return }
     endRecording()
+    live?.cancel()
+    live = nil
     fail("The microphone was disconnected", recording: recorder.stop(), model: model)
   }
 
@@ -203,6 +223,8 @@ final class DictationController {
     endRecording()
     transcription?.cancel()
     transcription = nil
+    live?.cancel()
+    live = nil
     _ = recorder.stop()
     finishDictation()
     hud.hide()
@@ -227,21 +249,42 @@ final class DictationController {
   // MARK: - Text
 
   private func transcribe(_ recording: Recording, with model: Model) async {
+    let live = live
+    self.live = nil
     guard let speech = recording.trimmedToSpeech() else {
+      live?.cancel()
       finishDictation()
       hud.showNotice("Nothing heard")
       return
     }
     do {
-      try await waitForServer()
-      let text = try await Transcriber.transcribe(
-        speech, modelId: model.id, language: UserSettings.dictationLanguage)
+      let text = try await text(of: speech, with: model, live: live)
       guard !Task.isCancelled else { return }
       deliver(text.trimmingCharacters(in: .whitespacesAndNewlines))
     } catch {
       guard !Task.isCancelled else { return }
       logger.error("Transcription failed: \(error.localizedDescription, privacy: .public)")
       fail(Self.message(for: error), recording: recording, model: model)
+    }
+  }
+
+  private func text(
+    of speech: Recording, with model: Model, live: LiveTranscriber?
+  ) async throws -> String {
+    switch DictationModel.route(for: model) {
+    case .live:
+      // A retry has no session under way; the recording goes in all at once.
+      let session = live ?? startLive(with: model)
+      if live == nil { session.append(speech.samples) }
+      return try await withTaskCancellationHandler {
+        try await session.finish()
+      } onCancel: {
+        Task { @MainActor in session.cancel() }
+      }
+    case .batch, nil:
+      try await waitForServer()
+      return try await Transcriber.transcribe(
+        speech, modelId: model.id, language: UserSettings.dictationLanguage)
     }
   }
 

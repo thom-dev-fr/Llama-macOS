@@ -35,6 +35,7 @@ enum DictationModel {
     // carries an `asr` template), but that path takes no language and turned
     // French speech into English.
     case "lfm3a": .batch
+    case "voxtral_rt": .live
     default: nil
     }
   }
