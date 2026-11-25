@@ -15,7 +15,8 @@ final class DictationController {
 
   private enum State {
     case idle
-    case recording(handsFree: Bool)
+    /// With the model picked when it began: the pick can change meanwhile.
+    case recording(Model, handsFree: Bool)
     /// The recording is over and its text is on the way.
     case transcribing
     /// The text couldn't be had, or there seemed to be none. The recording is
@@ -87,7 +88,7 @@ final class DictationController {
   private func shortcutPressed() {
     switch state {
     case .idle, .failed: begin()
-    case .recording: finish()
+    case .recording(let model, _): finish(with: model)
     case .transcribing: break
     }
     // Timed from here, not from before: starting to record blocks the main
@@ -97,11 +98,11 @@ final class DictationController {
   }
 
   private func shortcutReleased() {
-    guard case .recording(handsFree: false) = state else { return }
+    guard case .recording(let model, handsFree: false) = state else { return }
     if Date().timeIntervalSince(pressedAt) < Self.tapLimit {
-      state = .recording(handsFree: true)
+      state = .recording(model, handsFree: true)
     } else {
-      finish()
+      finish(with: model)
     }
   }
 
@@ -150,7 +151,7 @@ final class DictationController {
       hud.showNotice(error.localizedDescription)
       return
     }
-    state = .recording(handsFree: false)
+    state = .recording(model, handsFree: false)
     startedAt = Date()
     hud.showListening()
     registerEscape()
@@ -191,21 +192,21 @@ final class DictationController {
   }
 
   private func checkLimit() {
-    guard case .recording = state else { return }
+    guard case .recording(let model, _) = state else { return }
     let elapsed = Date().timeIntervalSince(startedAt)
     if !recorder.isLive, elapsed > Self.slowMicrophone {
       hud.model.isMicrophoneSlow = true
     }
     let left = Self.maxDuration - elapsed
     if left <= 0 {
-      finish()
+      finish(with: model)
     } else if left <= Self.countdown {
       hud.model.secondsLeft = Int(left.rounded(.up))
     }
   }
 
   private func recordingDidFail(_ error: Error) {
-    guard case .recording = state, let model = DictationModel.selected else { return }
+    guard case .recording(let model, _) = state else { return }
     endRecording()
     live?.cancel()
     live = nil
@@ -213,8 +214,7 @@ final class DictationController {
   }
 
   /// Ends the recording and turns it into text.
-  private func finish() {
-    guard let model = DictationModel.selected else { return cancel() }
+  private func finish(with model: Model) {
     endRecording()
     state = .transcribing
     hud.showTranscribing()
