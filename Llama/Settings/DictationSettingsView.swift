@@ -71,6 +71,9 @@ struct DictationSettingsView: View {
     .onReceive(NotificationCenter.default.publisher(for: .LBModelDownloadedListDidChange)) { _ in
       models = DictationModel.eligible
     }
+    .onReceive(NotificationCenter.default.publisher(for: .LBDictationModelDidChange)) { _ in
+      modelId = UserSettings.dictationModelId
+    }
     .onReceive(NotificationCenter.default.publisher(for: .LBServerStateDidChange)) { _ in
       isEngineSupported = DictationModel.isEngineSupported
     }

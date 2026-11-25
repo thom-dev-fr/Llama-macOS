@@ -98,6 +98,9 @@ final class DictationController {
     registerHotkey()
   }
 
+  /// Whether the shortcut works. It doesn't when something else has it.
+  var isShortcutRegistered: Bool { hotkey != nil }
+
   // MARK: - Shortcut
 
   private func shortcutPressed() {
@@ -406,8 +409,17 @@ final class DictationController {
     insert(text)
   }
 
+  /// Puts the text of the last dictation where the user is typing.
+  func insertLastText() {
+    guard let lastText else { return }
+    insert(lastText)
+  }
+
   private func insert(_ text: String) {
-    switch TextInserter.insert(text) {
+    let outcome = TextInserter.insert(text)
+    // From the menu, a dictation may be under way: what it shows matters more.
+    guard case .idle = state else { return }
+    switch outcome {
     case .pasted:
       break
     case .pastedOverClipboard:

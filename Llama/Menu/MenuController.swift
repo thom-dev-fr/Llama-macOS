@@ -356,16 +356,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
     menu.addItem(NSMenuItem.viewItem(with: BrowseModelsRow(url: Catalog.browseURL)))
 
-    // Dictated text pasted where nothing takes text is otherwise gone: the
-    // clipboard has been restored by then. Only once there's some.
-    if let text = DictationController.shared.lastText {
-      let copyRow = ActionItemView(title: "Copy last dictation", symbol: "mic") {}
-      copyRow.onAction = { [weak copyRow] in
-        Clipboard.copy(text)
-        copyRow?.flashConfirmation()
-      }
-      menu.addItem(NSMenuItem.viewItem(with: copyRow))
-    }
+    addDictationSection(to: menu)
 
     addFooter(to: menu)
 
@@ -446,6 +437,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     // User settings changed - rebuild menu
     observe(.LBUserSettingsDidChange, rebuildMenu: true)
+    observe(.LBDictationModelDidChange, rebuildMenu: true)
 
     // Download finished - flag it with a checkmark badge (unless the user is
     // already watching the open menu, in which case they've seen it live).
@@ -821,6 +813,49 @@ final class MenuController: NSObject, NSMenuDelegate {
     ) { [weak self] in
       self?.actionHandler.delete(model: model)
     }))
+  }
+
+  // MARK: - Dictation Section
+
+  /// The choice of Dictation Model, and the last text dictated. Only once
+  /// dictation has been set up: most people who have a model for it don't
+  /// dictate.
+  private func addDictationSection(to menu: NSMenu) {
+    let models = DictationModel.isEngineSupported ? DictationModel.eligible : []
+    if let shortcut = UserSettings.dictationShortcut, !models.isEmpty {
+      menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
+      menu.addItem(
+        NSMenuItem.viewItem(
+          with: SectionHeaderView(title: "Dictation  \(shortcut.displayString)")))
+      if let caution = dictationShortcutCaution {
+        menu.addItem(
+          NSMenuItem.viewItem(
+            with: TextItemView(
+              text: caution, style: .description,
+              onAction: { [weak self] in self?.openSettings(tab: .dictation) })))
+      }
+      let selectedId = DictationModel.selected?.id
+      for model in models {
+        let key = ModelIdParser.displayKey(model.id)
+        let showTags = models.filter { ModelIdParser.displayKey($0.id) == key }.count > 1
+        menu.addItem(
+          NSMenuItem.viewItem(
+            with: DictationModelRow(
+              model: model, isSelected: model.id == selectedId, showTags: showTags)))
+      }
+    }
+    if let text = DictationController.shared.lastText {
+      menu.addItem(NSMenuItem.viewItem(with: LastDictationView(text: text)))
+    }
+  }
+
+  /// Why the dictation shortcut doesn't work, if it doesn't.
+  private var dictationShortcutCaution: String? {
+    if UserSettings.dictationShortcut == UserSettings.globalInputShortcut {
+      return "Quick prompt uses this shortcut too, so only one of them works."
+    }
+    return DictationController.shared.isShortcutRegistered
+      ? nil : "Something else uses this shortcut, so it doesn't work."
   }
 
   // MARK: - Discover Section
