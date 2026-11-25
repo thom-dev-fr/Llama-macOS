@@ -1,0 +1,198 @@
+import SwiftUI
+
+/// The Dictation tab -- speaking instead of typing, in any app.
+struct DictationSettingsView: View {
+  @State private var shortcut = UserSettings.dictationShortcut
+  @State private var modelId = UserSettings.dictationModelId
+  @State private var language = UserSettings.dictationLanguage
+  @State private var models = DictationModel.eligible
+  @State private var isEngineSupported = DictationModel.isEngineSupported
+  @State private var canRecord = DictationPermissions.canRecord
+
+  private var selectedModel: Model? { models.first { $0.id == modelId } }
+
+  var body: some View {
+    Form {
+      Section {
+        VStack(alignment: .leading, spacing: 6) {
+          SettingRow(
+            title: "Shortcut",
+            description: "Hold it while you speak, or tap it to start and again to stop. Esc cancels."
+          ) {
+            HStack(spacing: 6) {
+              // Resetting means clearing: no shortcut is the default.
+              if shortcut != nil {
+                RestoreDefaultButton { save(shortcut: nil) }
+              }
+              ShortcutRecorder(
+                combo: Binding(get: { shortcut }, set: { save(shortcut: $0) }))
+            }
+          }
+
+          if let caution = shortcutCaution {
+            SettingCaution(text: caution)
+          }
+        }
+      }
+
+      Section {
+        modelRow
+        if !models.isEmpty { languageRow }
+      }
+
+      Section {
+        permissionRow(
+          title: "Microphone",
+          description: "Records your voice while you dictate, and only then. Nothing is saved to disk.",
+          isGranted: canRecord,
+          grant: DictationPermissions.requestMicrophone
+        )
+      }
+    }
+    .formStyle(.grouped)
+    // Installs and deletes happen while this tab is open (the menu stays
+    // usable), and both change what can be picked.
+    .onReceive(NotificationCenter.default.publisher(for: .LBModelDownloadedListDidChange)) { _ in
+      models = DictationModel.eligible
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .LBServerStateDidChange)) { _ in
+      isEngineSupported = DictationModel.isEngineSupported
+    }
+    // Permissions are granted in System Settings, with this window in the
+    // background. Nothing announces the change, so look while it's on screen.
+    .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+      canRecord = DictationPermissions.canRecord
+    }
+  }
+
+  // MARK: - Model
+
+  @ViewBuilder private var modelRow: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      SettingRow(title: "Model", description: modelDescription) {
+        if models.isEmpty {
+          Button("Browse models") {
+            NSWorkspace.shared.open(Catalog.browseURL)
+          }
+        } else {
+          Picker("", selection: $modelId) {
+            Text("None").tag(String?.none)
+            ForEach(models, id: \.id) { model in
+              Text(ModelIdParser.plainName(model.id, showTags: needsTags(model.id)))
+                .tag(String?.some(model.id))
+            }
+            // Keeps a pick that isn't installed as an entry of its own: without
+            // it the picker would be blank, which reads as unset.
+            if let modelId, selectedModel == nil {
+              Text("\(ModelIdParser.plainName(modelId, showTags: true)) (not installed)")
+                .tag(String?.some(modelId))
+            }
+          }
+          .labelsHidden()
+          .fixedSize()
+          .onChange(of: modelId) { _, newValue in
+            UserSettings.dictationModelId = newValue
+          }
+        }
+      }
+
+      if !isEngineSupported {
+        SettingCaution(
+          text: "Dictation needs llama.cpp \(DictationModel.minEngine.tag) or newer.")
+      }
+    }
+  }
+
+  private var modelDescription: String {
+    if models.isEmpty {
+      return "None of the installed models can be used for dictation. Models that can include LFM3 Omni, LFM3 Audio and Voxtral Realtime."
+    }
+    return "The model that turns your speech into text. Loads when you start dictating."
+  }
+
+  /// Whether `id` would look identical to another choice without its tags --
+  /// the same rule the menu uses.
+  private func needsTags(_ id: String) -> Bool {
+    let key = ModelIdParser.displayKey(id)
+    return models.filter { ModelIdParser.displayKey($0.id) == key }.count > 1
+  }
+
+  // MARK: - Language
+
+  /// Whether the model works out the language by itself, whatever is picked.
+  private var detectsLanguage: Bool {
+    selectedModel.map { DictationModel.route(for: $0) == .live } ?? false
+  }
+
+  private var languageRow: some View {
+    SettingRow(
+      title: "Language",
+      description: detectsLanguage
+        ? "This model detects the language itself."
+        : "Picking one helps with short phrases, where there's little to detect it from."
+    ) {
+      Picker("", selection: $language) {
+        Text("Automatic").tag(String?.none)
+        Divider()
+        // The Mac's own language first: it's the likeliest pick.
+        ForEach(languageChoices, id: \.self) { code in
+          Text(Self.name(ofLanguage: code)).tag(String?.some(code))
+        }
+      }
+      .labelsHidden()
+      .fixedSize()
+      .disabled(detectsLanguage)
+      .onChange(of: language) { _, newValue in
+        UserSettings.dictationLanguage = newValue
+      }
+    }
+  }
+
+  private var languageChoices: [String] {
+    let sorted = DictationModel.languages.sorted {
+      Self.name(ofLanguage: $0) < Self.name(ofLanguage: $1)
+    }
+    guard
+      let own = Locale.preferredLanguages.first
+        .flatMap({ Locale(identifier: $0).language.languageCode?.identifier }),
+      sorted.contains(own)
+    else { return sorted }
+    return [own] + sorted.filter { $0 != own }
+  }
+
+  /// In English, like the rest of the app.
+  private static func name(ofLanguage code: String) -> String {
+    Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
+  }
+
+  // MARK: - Shortcut
+
+  private func save(shortcut newValue: GlobalHotkey.Combo?) {
+    // The setter posts the change notification that makes the controller
+    // re-register the hotkey immediately.
+    UserSettings.dictationShortcut = newValue
+    shortcut = newValue
+  }
+
+  /// A combo can only be registered once, so the second to ask for it is
+  /// silently without one.
+  private var shortcutCaution: String? {
+    guard let shortcut, shortcut == UserSettings.globalInputShortcut else { return nil }
+    return "Quick prompt uses this shortcut too, so only one of them works."
+  }
+
+  // MARK: - Permissions
+
+  private func permissionRow(
+    title: String, description: String, isGranted: Bool, grant: @escaping () -> Void
+  ) -> some View {
+    SettingRow(title: title, description: description) {
+      if isGranted {
+        Label("Allowed", systemImage: "checkmark.circle.fill")
+          .foregroundStyle(.secondary)
+      } else {
+        Button("Allow…", action: grant)
+      }
+    }
+  }
+}

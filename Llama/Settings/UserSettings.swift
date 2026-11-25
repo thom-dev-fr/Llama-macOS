@@ -52,6 +52,9 @@ enum UserSettings {
     static let modelLastUsedDates = "modelLastUsedDates"
     static let useFullWorkingSet = "useFullWorkingSet"
     static let globalInputShortcut = "globalInputShortcut"
+    static let dictationShortcut = "dictationShortcut"
+    static let dictationModelId = "dictationModelId"
+    static let dictationLanguage = "dictationLanguage"
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
@@ -184,22 +187,55 @@ enum UserSettings {
   /// same Carbon values `GlobalHotkey.Combo` carries. The setter re-registers
   /// the hotkey on `GlobalInputController` immediately -- no relaunch needed.
   static var globalInputShortcut: GlobalHotkey.Combo? {
-    get {
-      guard let dict = defaults.dictionary(forKey: Keys.globalInputShortcut),
-        let keyCode = dict["keyCode"] as? Int,
-        let modifiers = dict["modifiers"] as? Int
-      else { return nil }
-      return GlobalHotkey.Combo(keyCode: keyCode, modifiers: modifiers)
-    }
+    get { shortcut(forKey: Keys.globalInputShortcut) }
     set {
       guard newValue != globalInputShortcut else { return }
-      setOptional(
-        newValue.map { ["keyCode": $0.keyCode, "modifiers": $0.modifiers] },
-        forKey: Keys.globalInputShortcut)
+      setShortcut(newValue, forKey: Keys.globalInputShortcut)
       Task { @MainActor in
         GlobalInputController.shared.registerHotkey()
       }
     }
+  }
+
+  /// The key combo that starts and stops dictation, or `nil` when none is set
+  /// -- the default, for the same reason as `globalInputShortcut`.
+  static var dictationShortcut: GlobalHotkey.Combo? {
+    get { shortcut(forKey: Keys.dictationShortcut) }
+    set {
+      guard newValue != dictationShortcut else { return }
+      setShortcut(newValue, forKey: Keys.dictationShortcut)
+      Task { @MainActor in
+        DictationController.shared.registerHotkey()
+      }
+    }
+  }
+
+  private static func shortcut(forKey key: String) -> GlobalHotkey.Combo? {
+    guard let dict = defaults.dictionary(forKey: key),
+      let keyCode = dict["keyCode"] as? Int,
+      let modifiers = dict["modifiers"] as? Int
+    else { return nil }
+    return GlobalHotkey.Combo(keyCode: keyCode, modifiers: modifiers)
+  }
+
+  private static func setShortcut(_ combo: GlobalHotkey.Combo?, forKey key: String) {
+    setOptional(combo.map { ["keyCode": $0.keyCode, "modifiers": $0.modifiers] }, forKey: key)
+  }
+
+  /// The id of the model dictation uses, or `nil` when none is picked. Kept
+  /// apart from `lastUsedModelId`: the best model for dictating is rarely the
+  /// one being chatted with. May name a model that has since been deleted --
+  /// read it through `DictationModel.selected`.
+  static var dictationModelId: String? {
+    get { defaults.string(forKey: Keys.dictationModelId) }
+    set { defaults.set(newValue, forKey: Keys.dictationModelId) }
+  }
+
+  /// The language the user dictates in, as an ISO 639-1 code, or `nil` to let
+  /// the model detect it.
+  static var dictationLanguage: String? {
+    get { defaults.string(forKey: Keys.dictationLanguage) }
+    set { defaults.set(newValue, forKey: Keys.dictationLanguage) }
   }
 
   /// Whether we've applied the one-time launch-at-login default (enabled on

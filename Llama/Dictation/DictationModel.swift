@@ -1,0 +1,59 @@
+import Foundation
+
+/// What dictation can ask of an installed model, from its audio projector.
+///
+/// A fixed list rather than "every model that takes audio", because taking
+/// audio doesn't make a model transcribe it: nothing in a model's header or in
+/// the server's `/props` says it won't answer a dictated question instead of
+/// writing it down (Gemma 4 does), or drift into another language. A family is
+/// added here once it has been tried.
+enum DictationModel {
+  /// How the server turns a recording into text for a given model.
+  enum Route: Equatable {
+    /// `POST /v1/audio/transcriptions`, once the recording is complete.
+    case batch
+    /// `/v1/realtime`, while the user speaks -- a Live Model.
+    case live
+  }
+
+  /// The oldest engine dictation runs on -- the build it was tested with.
+  /// Newer than `LlamaBinaries.floorVersion`, so a Homebrew engine the app
+  /// otherwise accepts can be too old for it.
+  static let minEngine = LlamaVersion(parsing: "b12652")!
+
+  /// Whether the engine in use can run dictation. False until its version is
+  /// known, like `Catalog.Suggestion.runs(on:)`.
+  @MainActor static var isEngineSupported: Bool {
+    guard let engine = LlamaInstallManager.shared.currentVersion else { return false }
+    return engine >= minEngine
+  }
+
+  /// The route for `model`, or nil when it can't be used for dictation.
+  static func route(for model: Model) -> Route? {
+    switch model.scannedAudioProjector {
+    // LFM3-Audio and LFM3-Omni. LFM3-Audio could also go live (its GGUF
+    // carries an `asr` template), but that path takes no language and turned
+    // French speech into English.
+    case "lfm3a": .batch
+    default: nil
+    }
+  }
+
+  /// Installed models the user can pick for dictation, in the menu's order.
+  @MainActor static var eligible: [Model] {
+    ModelManager.shared.downloadedModels.filter { route(for: $0) != nil }
+  }
+
+  /// The model picked in Settings, if it's still installed and eligible.
+  @MainActor static var selected: Model? {
+    guard let id = UserSettings.dictationModelId else { return nil }
+    return eligible.first { $0.id == id }
+  }
+
+  /// Languages offered as a fixed choice, as ISO 639-1 codes -- those the batch
+  /// models list. A Live Model detects the language itself.
+  static let languages = [
+    "ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "it", "ja", "ko", "nl", "pl", "pt",
+    "sv", "tr", "zh",
+  ]
+}
