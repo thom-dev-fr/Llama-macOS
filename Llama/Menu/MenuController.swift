@@ -829,7 +829,7 @@ final class MenuController: NSObject, NSMenuDelegate {
       menu.addItem(
         NSMenuItem.viewItem(
           with: SectionHeaderView(title: "Dictation  \(shortcut.displayString)")))
-      if let caution = dictationShortcutCaution {
+      if let caution = DictationController.shared.shortcutCaution {
         menu.addItem(
           NSMenuItem.viewItem(
             with: TextItemView(
@@ -851,15 +851,6 @@ final class MenuController: NSObject, NSMenuDelegate {
         NSMenuItem.viewItem(
           with: LastDictationView(text: text) { DictationController.shared.insertAgain($0) }))
     }
-  }
-
-  /// Why the dictation shortcut doesn't work, if it doesn't.
-  private var dictationShortcutCaution: String? {
-    if UserSettings.dictationShortcut == UserSettings.globalInputShortcut {
-      return "Quick prompt uses this shortcut too, so only one of them works."
-    }
-    return DictationController.shared.isShortcutRegistered
-      ? nil : "Something else uses this shortcut, so it doesn't work."
   }
 
   // MARK: - Discover Section

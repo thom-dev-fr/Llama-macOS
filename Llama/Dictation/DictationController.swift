@@ -103,6 +103,9 @@ final class DictationController {
   /// `GlobalInputController.registerHotkey` does.
   func registerHotkey() {
     hotkey = nil
+    defer {
+      NotificationCenter.default.post(name: .LBDictationShortcutRegistrationDidChange, object: self)
+    }
     guard let combo = UserSettings.dictationShortcut else { return }
     // Straight calls rather than a hop through a Task: Carbon delivers these on
     // the main thread, and a press and its release must be handled in order.
@@ -131,6 +134,17 @@ final class DictationController {
 
   /// Whether the shortcut works. It doesn't when something else has it.
   var isShortcutRegistered: Bool { hotkey != nil }
+
+  /// Why the shortcut doesn't work, if it doesn't, as Settings and the menu
+  /// say it. A combo can only be registered once, so the second to ask for it
+  /// is silently without one.
+  var shortcutCaution: String? {
+    guard let shortcut = UserSettings.dictationShortcut else { return nil }
+    if shortcut == UserSettings.globalInputShortcut {
+      return "Quick prompt uses this shortcut too, so only one of them works."
+    }
+    return isShortcutRegistered ? nil : "Something else uses this shortcut, so it doesn't work."
+  }
 
   // MARK: - Shortcut
 
