@@ -64,6 +64,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // Hosting the unit tests (`LlamaTests`): no server, hotkeys, menu or
+    // settings migration -- the tests bring their own stand-ins.
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+
     // Carry pre-rename (LlamaBarn) settings and staging files into the new
     // (Llama) identity. Must run before anything reads settings or scans the
     // cache below (ModelManager, the server, the menu).
