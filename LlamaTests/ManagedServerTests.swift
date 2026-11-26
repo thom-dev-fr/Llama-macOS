@@ -90,8 +90,7 @@ final class ManagedServerTests: XCTestCase {
   func testGemmaE2BStreamCanceledWhileTheServerStarts() async {
     let harness = Harness(model: Models.gemmaE2B)
     harness.server.status = .starting
-    harness.controller.shortcutPressed()
-    harness.controller.shortcutReleased()
+    harness.tap()
     harness.recorder.receive(Audio.speech(seconds: 1), levels: [])
     harness.controller.cancel()
     harness.server.status = .up

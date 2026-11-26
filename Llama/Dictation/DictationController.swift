@@ -28,6 +28,7 @@ final class DictationController {
   }
 
   /// A press shorter than this is a tap, which leaves the recording running.
+  /// Timed between the key's own events.
   private static let tapLimit: TimeInterval = 0.3
   /// How long to go on recording past the end: the user lets go on their last
   /// syllable, and audio arrives in buffers (see `AudioRecorder.stop`).
@@ -61,7 +62,8 @@ final class DictationController {
   private var escapeHotkeys: [GlobalHotkey] = []
   private var modelStatusObserver: NSObjectProtocol?
 
-  private var pressedAt = Date.distantPast
+  /// When the shortcut last went down, in seconds since boot.
+  private var pressedAt: TimeInterval = 0
   private var startedAt = Date.distantPast
   private var limitTimer: Timer?
   private var transcription: Task<Void, Never>?
@@ -104,8 +106,12 @@ final class DictationController {
     // the main thread, and a press and its release must be handled in order.
     hotkey = GlobalHotkey(
       combo: combo,
-      onRelease: { [weak self] in MainActor.assumeIsolated { self?.shortcutReleased() } },
-      handler: { [weak self] in MainActor.assumeIsolated { self?.shortcutPressed() } }
+      onRelease: { [weak self] time in
+        MainActor.assumeIsolated { self?.shortcutReleased(at: time) }
+      },
+      handler: { [weak self] time in
+        MainActor.assumeIsolated { self?.shortcutPressed(at: time) }
+      }
     )
     if hotkey == nil {
       logger.error(
@@ -126,21 +132,21 @@ final class DictationController {
 
   // MARK: - Shortcut
 
-  func shortcutPressed() {
+  /// `time` is when the key went down. Starting to record blocks the main
+  /// thread -- for 0.4 s the first time after launch -- so a release can be
+  /// handled late: only the key's own times tell how long it was held.
+  func shortcutPressed(at time: TimeInterval) {
+    pressedAt = time
     switch state {
     case .idle, .failed: begin()
     case .recording(let model, _): finish(with: model)
     case .transcribing: break
     }
-    // Timed from here, not from before: starting to record blocks the main
-    // thread -- for 0.4 s the first time after launch -- and a release that came
-    // meanwhile is only handled now. Counting that time made a tap a hold.
-    pressedAt = Date()
   }
 
-  func shortcutReleased() {
+  func shortcutReleased(at time: TimeInterval) {
     guard case .recording(let model, handsFree: false) = state else { return }
-    if Date().timeIntervalSince(pressedAt) < Self.tapLimit {
+    if time - pressedAt < Self.tapLimit {
       state = .recording(model, handsFree: true)
       hud.model.isHandsFree = true
     } else {
@@ -319,7 +325,7 @@ final class DictationController {
     escapeHotkeys = modifiers.compactMap {
       GlobalHotkey(
         combo: GlobalHotkey.Combo(keyCode: kVK_Escape, modifiers: $0),
-        handler: { [weak self] in MainActor.assumeIsolated { self?.cancel() } }
+        handler: { [weak self] _ in MainActor.assumeIsolated { self?.cancel() } }
       )
     }
     if escapeHotkeys.isEmpty {

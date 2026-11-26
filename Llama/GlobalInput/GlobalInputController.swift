@@ -30,7 +30,7 @@ final class GlobalInputController {
     hotkey = nil
     // No shortcut set (the default) -- nothing to register.
     guard let combo = UserSettings.globalInputShortcut else { return }
-    hotkey = GlobalHotkey(combo: combo) { [weak self] in
+    hotkey = GlobalHotkey(combo: combo) { [weak self] _ in
       Task { @MainActor in self?.toggle() }
     }
     if hotkey == nil {
