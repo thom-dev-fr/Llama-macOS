@@ -7,7 +7,7 @@ import os.log
 /// Main-actor state, with the audio thread's work confined to the tap block:
 /// it converts each buffer and hands it to the main actor in order.
 @MainActor
-final class AudioRecorder {
+class AudioRecorder {
   enum RecorderError: LocalizedError {
     case noMicrophone
 
@@ -32,11 +32,20 @@ final class AudioRecorder {
   /// The microphone's name. Can change during a recording, with the microphone.
   private(set) var inputName: String?
 
+  /// Whether the user lets the app record.
+  var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
+
   func start() throws {
+    reset(isBluetooth: Self.isInputBluetooth)
+    try startEngine()
+  }
+
+  /// Starts a new recording, from a microphone that opens like a Bluetooth
+  /// one or hears from its first buffer.
+  func reset(isBluetooth: Bool) {
     recording = Recording()
     isLive = false
-    opening = Self.isInputBluetooth ? MicrophoneOpening() : nil
-    try startEngine()
+    opening = isBluetooth ? MicrophoneOpening() : nil
   }
 
   /// Stops recording and returns what was captured. Audio arrives in buffers
@@ -110,17 +119,7 @@ final class AudioRecorder {
           // A chunk still in flight when its engine stopped belongs to a
           // recording that has already been handed over.
           guard let self, self.engine === engine else { return }
-          // Only holds back the signal to speak: nothing is left out of the
-          // recording.
-          let wasLive = self.isLive
-          self.opening?.hear(levels, interval: Self.levelInterval)
-          self.isLive = self.opening?.isOpen ?? true
-          self.recording.samples.append(contentsOf: samples)
-          // The buffer it opens in counts as before: it's partly silence.
-          if let opening = self.opening, !opening.isOpen || !wasLive {
-            self.recording.openedAt = self.recording.samples.count
-          }
-          self.onChunk?(samples)
+          self.receive(samples, levels: levels)
         }
       }
     }
@@ -155,6 +154,22 @@ final class AudioRecorder {
         }
       }
     }
+  }
+
+  /// Takes a buffer the microphone delivered: its samples, and the level of
+  /// each `levelInterval` of it.
+  func receive(_ samples: [Int16], levels: [Float]) {
+    // Only holds back the signal to speak: nothing is left out of the
+    // recording.
+    let wasLive = isLive
+    opening?.hear(levels, interval: Self.levelInterval)
+    isLive = opening?.isOpen ?? true
+    recording.samples.append(contentsOf: samples)
+    // The buffer it opens in counts as before: it's partly silence.
+    if let opening, !opening.isOpen || !wasLive {
+      recording.openedAt = recording.samples.count
+    }
+    onChunk?(samples)
   }
 
   private func restartEngine() {

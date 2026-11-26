@@ -843,6 +843,20 @@ class LlamaServer {
     state == .loading
   }
 
+  /// Whether what answers on the port is the server launched here: it has
+  /// answered since this launch, and the process is still alive. `.running`
+  /// alone only says that something answered.
+  var isManagedServerRunning: Bool {
+    state == .running && activeProcess?.isRunning == true
+  }
+
+  /// Starts the server unless it's running or starting.
+  func startIfStopped() {
+    if !isRunning && !isLoading {
+      start()
+    }
+  }
+
   /// Checks if the specified model is currently active
   func isActive(model: Model) -> Bool {
     return modelStatuses[model.id] == .loaded
@@ -862,9 +876,7 @@ class LlamaServer {
   /// Switch the active model in the UI. In Router Mode, this doesn't restart the server,
   /// but updates what Llama considers the "current" model.
   func loadModel(_ model: Model) {
-    if !isRunning && !isLoading {
-      start()
-    }
+    startIfStopped()
 
     // Remember this as the user's last deliberately-run model, so the
     // global-input capture panel has a sticky target even when nothing is
@@ -894,9 +906,7 @@ class LlamaServer {
   /// chat with. A load that can't be started is left to the request itself,
   /// which loads on demand.
   func prepareModel(id: String) {
-    if !isRunning && !isLoading {
-      start()
-    }
+    startIfStopped()
     guard !activeModelIds.contains(id) else { return }
     Task {
       _ = await api.loadModel(id: id)
@@ -927,10 +937,11 @@ class LlamaServer {
   private func startStatusPolling() {
     stopStatusPolling()
 
+    let generation = startGeneration
     healthCheckTask = Task {
       // Poll /models to detect status.
       while !Task.isCancelled {
-        await checkStatus()
+        await checkStatus(generation: generation)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
       }
     }
@@ -941,7 +952,9 @@ class LlamaServer {
     healthCheckTask = nil
   }
 
-  private func checkStatus() async {
+  /// `generation` is the launch the polling is for: an answer that comes back
+  /// after a restart or a stop is from a server that's gone.
+  private func checkStatus(generation: Int) async {
     guard let newStatuses = await api.fetchModelStatuses() else { return }
 
     // If the server reports a model as sleeping (idle timeout reached), unload it
@@ -951,6 +964,7 @@ class LlamaServer {
       _ = await api.unloadModel(id: sleepingModelId)
     }
 
+    guard generation == startGeneration else { return }
     if state == .loading {
       state = .running
     }
