@@ -204,3 +204,20 @@ extension XCTestCase {
     }
   }
 }
+
+extension AudioRecorder {
+  /// Takes `samples` as one buffer, at 16 kHz.
+  func receive(_ samples: [Int16], levels: [Float]) {
+    receive(samples, levels: levels, duration: Double(samples.count) / Double(Recording.sampleRate))
+  }
+
+  /// Takes `samples` in 100 ms buffers, all at `level`: what a microphone
+  /// whose float level isn't the PCM's own -- a Bluetooth one opening --
+  /// delivers.
+  func receive(_ samples: [Int16], level: Float) {
+    for start in stride(from: 0, to: samples.count, by: 1_600) {
+      let buffer = Array(samples[start..<min(start + 1_600, samples.count)])
+      receive(buffer, levels: [Float](repeating: level, count: (buffer.count + 399) / 400))
+    }
+  }
+}

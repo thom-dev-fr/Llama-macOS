@@ -361,7 +361,7 @@ final class DictationController {
     // The level can be wrong about speech: a retry is the user saying there is
     // some, and so is text they have watched appear.
     var speech = recording.trimmedToSpeech(leniently: isRetry)
-    if speech == nil, let session, !session.text.isEmpty { speech = recording }
+    if speech == nil, let session, !session.text.isEmpty { speech = recording.afterOpening }
     guard let speech else {
       session?.cancel()
       reportNothingHeard(in: recording, model: model, isRetry: isRetry)

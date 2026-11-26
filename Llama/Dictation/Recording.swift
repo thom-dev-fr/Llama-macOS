@@ -6,8 +6,9 @@ struct Recording {
   static let sampleRate = 16_000
 
   var samples: [Int16] = []
-  /// The sample the microphone had opened by. Nothing before it is the room
-  /// the user speaks in (see `MicrophoneOpening`).
+  /// The sample the microphone opened at. Nothing before it was heard: it's
+  /// what a Bluetooth headset hands out while it opens, the end of the last
+  /// recording among it (see `MicrophoneOpening`).
   var openedAt = 0
 
   var duration: TimeInterval { Double(samples.count) / Double(Self.sampleRate) }
@@ -16,6 +17,9 @@ struct Recording {
   var openDuration: TimeInterval {
     Double(samples.count - openedAt) / Double(Self.sampleRate)
   }
+
+  /// What the microphone heard: the recording from its opening.
+  var afterOpening: Recording { Recording(samples: Array(samples[openedAt...])) }
 
   /// The recording's level over time, cut into `count` values from 0 to 1.
   func meterLevels(count: Int) -> [Float] {
@@ -45,21 +49,22 @@ struct Recording {
   /// of frames), so a fan or a hissy microphone isn't taken for speech, between
   /// bounds that keep it sensible: never so low that a digitally silent input
   /// counts as noise, never so high that a recording with no pause in it -- all
-  /// speech, so a "floor" that is itself speech -- counts as silent. The floor
-  /// is taken once the microphone is open: the silence before that would make
-  /// it zero, and any noise speech.
+  /// speech, so a "floor" that is itself speech -- counts as silent.
+  ///
+  /// Only what's after `openedAt` is looked at, and kept: before, the silence
+  /// would make the floor zero and any noise speech, and the end of the last
+  /// recording would be taken for speech.
   ///
   /// With `leniently`, the lower bound is all there is, for when the user says
   /// they did speak.
   func trimmedToSpeech(leniently: Bool = false) -> Recording? {
     let frame = Self.sampleRate / 50  // 20 ms
-    let levels = stride(from: 0, to: samples.count - frame + 1, by: frame).map {
+    let levels = stride(from: openedAt, to: samples.count - frame + 1, by: frame).map {
       Self.rms(samples[$0..<($0 + frame)])
     }
     guard !levels.isEmpty else { return nil }
 
-    let open = levels.dropFirst(openedAt / frame)
-    let room = (open.isEmpty ? levels[...] : open).sorted()
+    let room = levels.sorted()
     let floor = room[room.count / 10]
     let threshold = leniently ? 0.003 : min(max(floor * 3, 0.003), 0.02)
 
@@ -79,8 +84,8 @@ struct Recording {
 
     // Room on both sides for soft consonants, which fall under the threshold.
     let margin = 15  // 300 ms
-    let start = max(first - margin, 0) * frame
-    let end = min((last + 1 + margin) * frame, samples.count)
+    let start = openedAt + max(first - margin, 0) * frame
+    let end = min(openedAt + (last + 1 + margin) * frame, samples.count)
     return Recording(samples: Array(samples[start..<end]))
   }
 
