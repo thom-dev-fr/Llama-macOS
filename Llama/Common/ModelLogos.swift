@@ -7,8 +7,9 @@ import Foundation
 /// catalog's brand field), so the two can't drift apart.
 enum ModelLogos {
   /// Keyword → logo asset. Several Mistral lines share one mark; GLM is z.ai's;
-  /// Nemotron is NVIDIA's; Laguna is Poolside's; Clef is Cloudflare's; LFM is Liquid AI's; Muse is Meta's; Inkling is Thinking Machines'. Order
-  /// only matters where keywords overlap (none do).
+  /// Nemotron is NVIDIA's; Laguna is Poolside's; Clef is Cloudflare's; LFM is Liquid AI's; Muse is Meta's;
+  /// Inkling is Thinking Machines'; Granite is IBM's; Bonsai is PrismML's; Command and Aya are Cohere's. Order only
+  /// matters where keywords overlap (none do). Aya is matched by line, not bare "aya", which "laya" contains.
   private static let brands: [(keyword: String, asset: String)] = [
     ("qwen", "qwen"),
     ("gemma", "gemma"),
@@ -18,6 +19,10 @@ enum ModelLogos {
     ("ministral", "mistral"),
     ("devstral", "mistral"),
     ("magistral", "mistral"),
+    ("voxtral", "mistral"),
+    ("pixtral", "mistral"),
+    ("codestral", "mistral"),
+    ("mixtral", "mistral"),
     ("glm", "z"),
     ("nemotron", "nvidia"),
     ("nvidia", "nvidia"),
@@ -31,6 +36,18 @@ enum ModelLogos {
     ("meta", "meta"),
     ("inkling", "inkling"),
     ("thinking machines", "inkling"),
+    ("granite", "ibm"),
+    ("ibm", "ibm"),
+    ("bonsai", "prismml"),
+    ("prismml", "prismml"),
+    ("command-a", "cohere"),
+    ("command-r", "cohere"),
+    ("tiny-aya", "cohere"),
+    ("aya-expanse", "cohere"),
+    ("aya-vision", "cohere"),
+    ("aya-23", "cohere"),
+    ("aya-101", "cohere"),
+    ("cohere", "cohere"),
   ]
 
   /// Returns the asset name (e.g. "ModelLogos/qwen") for a family/brand name,
