@@ -17,24 +17,30 @@ final class FakeServer {
   private(set) var sockets: [FakeSocket] = []
   /// The answer to each request: a JSON body, status 200.
   var answer: (URLRequest) -> Any = { _ in ["text": "bonjour"] }
+  /// Runs before each answer, for as long as the test wants it to take.
+  var beforeAnswering: (URLRequest) async -> Void = { _ in }
   /// How each new socket behaves.
   var makeSocket: (URL) -> FakeSocket = { FakeSocket(url: $0) }
 
+  /// Weak throughout: a dictation's tasks can outlive the test that started
+  /// them, and find a server that's gone down.
   var server: DictationServer {
     DictationServer(
-      status: { [unowned self] in status },
-      start: { [unowned self] in starts += 1 },
-      load: { [unowned self] in loads.append($0) },
-      send: { [unowned self] request in
+      status: { [weak self] in self?.status ?? .down(DictationServer.Unavailable.stopped) },
+      start: { [weak self] in self?.starts += 1 },
+      load: { [weak self] in self?.loads.append($0) },
+      send: { [weak self] request in
+        guard let self else { throw URLError(.cannotConnectToHost) }
         requests.append(request)
+        await beforeAnswering(request)
         let body = try JSONSerialization.data(withJSONObject: answer(request))
         let response = HTTPURLResponse(
           url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
         return (body, response)
       },
-      open: { [unowned self] url in
-        let socket = makeSocket(url)
-        sockets.append(socket)
+      open: { [weak self] url in
+        let socket = self?.makeSocket(url) ?? FakeSocket(url: url)
+        self?.sockets.append(socket)
         return socket.socket
       },
       patience: patience)
@@ -71,7 +77,8 @@ final class FakeSocket {
 
   var socket: DictationServer.Socket {
     DictationServer.Socket(
-      send: { [unowned self] message in
+      send: { [weak self] message in
+        guard let self else { throw URLError(.networkConnectionLost) }
         let event = try JSONSerialization.jsonObject(with: Data(message.utf8)) as! [String: Any]
         sent.append(event)
         if event["type"] as? String == "input_audio_buffer.commit" {
@@ -80,12 +87,12 @@ final class FakeSocket {
           )
         }
       },
-      receive: { [unowned self] in
-        if failsAtOnce { throw URLError(.networkConnectionLost) }
+      receive: { [weak self] in
+        guard let self, !failsAtOnce else { throw URLError(.networkConnectionLost) }
         for await message in incoming { return message }
         throw CancellationError()
       },
-      close: { [unowned self] in push.finish() })
+      close: { [weak self] in self?.push.finish() })
   }
 }
 
@@ -96,6 +103,8 @@ final class FakeRecorder: AudioRecorder {
   /// How long starting blocks the main thread, as it does with a real one.
   var startDelay: TimeInterval = 0
   private(set) var stops = 0
+  /// What the last stop handed over: the test's hold on its samples.
+  var stopped: Recording?
 
   override var permission: AVAuthorizationStatus { .authorized }
 
@@ -106,7 +115,21 @@ final class FakeRecorder: AudioRecorder {
 
   override func stop() -> Recording {
     stops += 1
-    return super.stop()
+    let recording = super.stop()
+    // Stopping again hands over an empty one.
+    if !recording.samples.isEmpty { stopped = recording }
+    return recording
+  }
+}
+
+extension Recording {
+  /// Whether nothing else holds these samples: changing them then doesn't
+  /// copy them. Makes them this recording's own, so it tells only once.
+  mutating func isOnlyHolderOfItsSamples() -> Bool {
+    guard !samples.isEmpty else { return false }
+    let before = samples.withUnsafeBufferPointer { $0.baseAddress }
+    samples[0] = samples[0]
+    return before == samples.withUnsafeBufferPointer { $0.baseAddress }
   }
 }
 
@@ -148,9 +171,12 @@ final class Harness {
   let pasteboard = NSPasteboard(name: .init("app.llama.tests.\(UUID().uuidString)"))
   lazy var inserter = TextInserter(
     pasteboard: pasteboard, canPaste: { true },
-    paste: { [unowned self] in inserted.append(pasteboard.string(forType: .string) ?? "") })
+    paste: { [weak self] in
+      guard let self else { return }
+      inserted.append(pasteboard.string(forType: .string) ?? "")
+    })
   lazy var controller = DictationController(
-    server: server.server, recorder: recorder, pickModel: { [unowned self] in model },
+    server: server.server, recorder: recorder, pickModel: { [weak self] in self?.model },
     inserter: inserter)
 
   init(model: Model) {

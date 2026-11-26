@@ -38,10 +38,22 @@ final class DictationHUDModel {
     var help: String?
     /// Dictated text, on the clipboard for the user to paste.
     var text: String?
-    /// The recording kept for a retry.
-    var recording: Recording?
+    /// What shows of the recording kept for a retry.
+    var kept: Kept?
     /// Buttons, the main one last. One by itself only closes the card.
     var actions: [Action] = []
+  }
+
+  /// A recording kept for a retry, as the card shows it: not its samples,
+  /// which SwiftUI would hold on to as long as it keeps the card.
+  struct Kept {
+    let levels: [Float]
+    let duration: TimeInterval
+
+    init(_ recording: Recording) {
+      levels = recording.meterLevels(count: 46)
+      duration = recording.openDuration
+    }
   }
 
   struct Action: Identifiable {
@@ -373,11 +385,11 @@ private struct MessageContent: View {
     }
     // Not worth showing when there's next to nothing in it: a microphone
     // unplugged right away.
-    if let recording = message.recording, recording.openDuration >= 0.5 {
+    if let kept = message.kept, kept.duration >= 0.5 {
       HStack(spacing: 12) {
-        Waveform(levels: recording.meterLevels(count: 46), color: .secondary, height: 20)
+        Waveform(levels: kept.levels, color: .secondary, height: 20)
         Spacer(minLength: 0)
-        Text("\(DurationText.string(recording.openDuration)) kept")
+        Text("\(DurationText.string(kept.duration)) kept")
           .monospacedDigit()
           .foregroundStyle(.secondary)
       }
