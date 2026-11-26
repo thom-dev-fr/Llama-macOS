@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import Foundation
 import XCTest
 
@@ -141,18 +142,23 @@ final class Harness {
   let server = FakeServer()
   let recorder = FakeRecorder()
   var model: Model?
+  /// What was pasted, in order.
   private(set) var inserted: [String] = []
+  /// The test's own, for the user's to stay as it is.
+  let pasteboard = NSPasteboard(name: .init("app.llama.tests.\(UUID().uuidString)"))
+  lazy var inserter = TextInserter(
+    pasteboard: pasteboard, canPaste: { true },
+    paste: { [unowned self] in inserted.append(pasteboard.string(forType: .string) ?? "") })
   lazy var controller = DictationController(
     server: server.server, recorder: recorder, pickModel: { [unowned self] in model },
-    insertText: { [unowned self] in
-      inserted.append($0)
-      return .pasted
-    })
+    inserter: inserter)
 
   init(model: Model) {
     self.model = model
     TestDefaults.reset()
   }
+
+  deinit { pasteboard.releaseGlobally() }
 
   /// Dictates `samples` hands-free: a tap to start, a tap to stop.
   func dictate(_ samples: [Int16]) {
