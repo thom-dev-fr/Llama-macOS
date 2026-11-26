@@ -3,6 +3,7 @@ import SwiftUI
 /// The Dictation tab -- speaking instead of typing, in any app.
 struct DictationSettingsView: View {
   @State private var shortcut = UserSettings.dictationShortcut
+  @State private var shortcutCaution = DictationController.shared.shortcutCaution
   @State private var modelId = UserSettings.dictationModelId
   @State private var language = UserSettings.dictationLanguage
   @State private var vocabulary = UserSettings.dictationVocabulary.joined(separator: ", ")
@@ -74,6 +75,13 @@ struct DictationSettingsView: View {
     .onReceive(NotificationCenter.default.publisher(for: .LBModelDownloadedListDidChange)) { _ in
       models = DictationModel.eligible
       rewriters = DictationModel.rewriters
+    }
+    // Whether the shortcut works is only known once it's registered: right
+    // after it's picked, or later, when Quick prompt lets go of it.
+    .onReceive(
+      NotificationCenter.default.publisher(for: .LBDictationShortcutRegistrationDidChange)
+    ) { _ in
+      shortcutCaution = DictationController.shared.shortcutCaution
     }
     .onReceive(NotificationCenter.default.publisher(for: .LBDictationModelDidChange)) { _ in
       modelId = UserSettings.dictationModelId
@@ -315,17 +323,9 @@ struct DictationSettingsView: View {
   // MARK: - Shortcut
 
   private func save(shortcut newValue: GlobalHotkey.Combo?) {
-    // The setter posts the change notification that makes the controller
-    // re-register the hotkey immediately.
+    // The setter makes the controller re-register the hotkey immediately.
     UserSettings.dictationShortcut = newValue
     shortcut = newValue
-  }
-
-  /// A combo can only be registered once, so the second to ask for it is
-  /// silently without one.
-  private var shortcutCaution: String? {
-    guard let shortcut, shortcut == UserSettings.globalInputShortcut else { return nil }
-    return "Quick prompt uses this shortcut too, so only one of them works."
   }
 
   // MARK: - Permissions
