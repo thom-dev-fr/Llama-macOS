@@ -14,4 +14,6 @@ extension Notification.Name {
   static let LBCLIInstallStateDidChange = Notification.Name("LBCLIInstallStateDidChange")
   /// Posted when the Dictation Model is picked, from Settings or from the menu.
   static let LBDictationModelDidChange = Notification.Name("LBDictationModelDidChange")
+  /// Posted when a dictation has given text, for the menu's card to show it.
+  static let LBLastDictationDidChange = Notification.Name("LBLastDictationDidChange")
 }

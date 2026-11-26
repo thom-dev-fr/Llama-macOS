@@ -74,7 +74,9 @@ final class DictationController {
 
   /// The text of the last dictation, for when it was pasted where nothing takes
   /// text -- which can't be told from here. In memory only, until the next one.
-  private(set) var lastText: String?
+  private(set) var lastText: String? {
+    didSet { NotificationCenter.default.post(name: .LBLastDictationDidChange, object: self) }
+  }
 
   init(
     server: DictationServer, recorder: AudioRecorder, pickModel: @escaping () -> Model?,
@@ -488,10 +490,10 @@ final class DictationController {
     insert(text)
   }
 
-  /// Puts the text of the last dictation where the user is typing.
-  func insertLastText() {
-    guard let lastText else { return }
-    insert(lastText)
+  /// Puts `text`, a dictation the menu showed, where the user is typing. The
+  /// one shown, not the last: another may have ended since.
+  func insertAgain(_ text: String) {
+    insert(text)
   }
 
   private func insert(_ text: String) {

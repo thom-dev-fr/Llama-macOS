@@ -5,13 +5,22 @@ import AppKit
 /// by then.
 final class LastDictationView: ItemView {
   private let text: String
+  private let copy: (String) -> Void
+  private let insert: (String) -> Void
   private let card = NSView()
   private let copyLabel = Theme.primaryLabel("Copy")
 
   override var highlightEnabled: Bool { false }
 
-  init(text: String) {
+  /// `copy` and `insert` are given `text`: what the card shows, whatever was
+  /// dictated since.
+  init(
+    text: String, copy: @escaping (String) -> Void = Clipboard.copy,
+    insert: @escaping (String) -> Void
+  ) {
     self.text = text
+    self.copy = copy
+    self.insert = insert
     super.init(frame: .zero)
 
     let icon = NSImageView()
@@ -72,20 +81,20 @@ final class LastDictationView: ItemView {
     needsDisplay = true
   }
 
-  @objc private func copyLast() {
-    Clipboard.copy(text)
+  @objc func copyLast() {
+    copy(text)
     copyLabel.stringValue = "Copied"
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
       self?.copyLabel.stringValue = "Copy"
     }
   }
 
-  @objc private func insertLast() {
+  @objc func insertLast() {
     dismissMenu()
     // Once the menu is gone, which is when the run loop leaves the mode it
     // tracks the mouse in: until then the menu gets the keystrokes.
-    RunLoop.main.perform(inModes: [.default]) {
-      MainActor.assumeIsolated { DictationController.shared.insertLastText() }
+    RunLoop.main.perform(inModes: [.default]) { [insert, text] in
+      MainActor.assumeIsolated { insert(text) }
     }
   }
 }

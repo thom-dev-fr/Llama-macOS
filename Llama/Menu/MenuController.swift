@@ -438,6 +438,8 @@ final class MenuController: NSObject, NSMenuDelegate {
     // User settings changed - rebuild menu
     observe(.LBUserSettingsDidChange, rebuildMenu: true)
     observe(.LBDictationModelDidChange, rebuildMenu: true)
+    // A dictation ending while the menu is open: its card shows the new text.
+    observe(.LBLastDictationDidChange, rebuildMenu: true)
 
     // Download finished - flag it with a checkmark badge (unless the user is
     // already watching the open menu, in which case they've seen it live).
@@ -845,7 +847,9 @@ final class MenuController: NSObject, NSMenuDelegate {
       }
     }
     if let text = DictationController.shared.lastText {
-      menu.addItem(NSMenuItem.viewItem(with: LastDictationView(text: text)))
+      menu.addItem(
+        NSMenuItem.viewItem(
+          with: LastDictationView(text: text) { DictationController.shared.insertAgain($0) }))
     }
   }
 
