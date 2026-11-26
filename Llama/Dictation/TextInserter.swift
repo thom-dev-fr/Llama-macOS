@@ -9,7 +9,10 @@ import Carbon.HIToolbox
 /// many web pages, and synthesizing one keystroke per character is slow and
 /// triggers autocompletion. Pasting is what every text field supports.
 @MainActor
-enum TextInserter {
+final class TextInserter {
+  static let shared = TextInserter(
+    pasteboard: .general, canPaste: { DictationPermissions.canInsert }, paste: pressPaste)
+
   /// How long to leave the text on the clipboard before restoring what was
   /// there. The app in front reads it some time after ⌘V arrives, and there's
   /// no knowing when.
@@ -29,16 +32,33 @@ enum TextInserter {
     case copied
   }
 
+  private let pasteboard: NSPasteboard
+  private let canPaste: () -> Bool
+  /// Presses ⌘V.
+  private let paste: () -> Void
+
   /// The clipboard's change count when it last held dictated text and nothing
   /// else: replacing that loses nothing of the user's.
-  private static var ownChangeCount: Int?
+  private var ownChangeCount: Int?
+  /// What the user had copied, while dictated text stands in for it until it's
+  /// put back: with the change count of the text.
+  private var saved: (items: [NSPasteboardItem], changeCount: Int)?
+
+  init(pasteboard: NSPasteboard, canPaste: @escaping () -> Bool, paste: @escaping () -> Void) {
+    self.pasteboard = pasteboard
+    self.canPaste = canPaste
+    self.paste = paste
+  }
 
   /// Pastes `text`, or, without the permission to, leaves it on the clipboard.
-  static func insert(_ text: String) -> Outcome {
-    let pasteboard = NSPasteboard.general
-    let canPaste = DictationPermissions.canInsert
+  func insert(_ text: String) -> Outcome {
+    let canPaste = canPaste()
     let isOwn = pasteboard.changeCount == ownChangeCount
-    let saved = canPaste ? snapshot(of: pasteboard) : nil
+    // Text pasted moments ago is still there, waiting for what the user had
+    // copied to come back: that is what's to come back after this one too.
+    let waiting = saved.flatMap { pasteboard.changeCount == $0.changeCount ? $0.items : nil }
+    let saved = canPaste ? waiting ?? snapshot() : nil
+    self.saved = nil
     // This Mac only: Universal Clipboard would offer the text to the user's
     // other devices.
     pasteboard.prepareForNewContents(with: .currentHostOnly)
@@ -54,7 +74,7 @@ enum TextInserter {
     }
     let changeCount = pasteboard.changeCount
 
-    pressPaste()
+    paste()
 
     // Not saved, so it's gone either way -- the text is of more use there than
     // nothing.
@@ -62,12 +82,15 @@ enum TextInserter {
       ownChangeCount = changeCount
       return isOwn ? .pasted : .pastedOverClipboard
     }
-    Task {
-      try? await Task.sleep(for: restoreDelay)
-      // Something else was copied meanwhile -- that's what the user wants now.
+    self.saved = (saved, changeCount)
+    Task { [pasteboard] in
+      try? await Task.sleep(for: Self.restoreDelay)
+      // Something else was copied meanwhile -- that's what the user wants now
+      // -- or dictated again, which puts this back in its own time.
       guard pasteboard.changeCount == changeCount else { return }
       pasteboard.clearContents()
       pasteboard.writeObjects(saved)
+      self.saved = nil
     }
     return .pasted
   }
@@ -81,12 +104,12 @@ enum TextInserter {
   /// keep the password manager from clearing it later; what was copied on
   /// another device, as it's only fetched when read; and what takes too long.
   /// On the main thread even so: `NSPasteboard` crashes when it's used from two.
-  private static func snapshot(of pasteboard: NSPasteboard) -> [NSPasteboardItem]? {
+  private func snapshot() -> [NSPasteboardItem]? {
     guard let items = pasteboard.pasteboardItems else { return nil }
-    let deadline = Date().addingTimeInterval(snapshotLimit)
+    let deadline = Date().addingTimeInterval(Self.snapshotLimit)
     var copies: [NSPasteboardItem] = []
     for item in items where !item.types.isEmpty {
-      guard unreadTypes.isDisjoint(with: item.types) else { return nil }
+      guard Self.unreadTypes.isDisjoint(with: item.types) else { return nil }
       let copy = NSPasteboardItem()
       for type in item.types {
         guard Date() < deadline else { return nil }

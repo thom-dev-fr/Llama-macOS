@@ -14,7 +14,7 @@ final class DictationController {
   static let shared = DictationController(
     server: .managed, recorder: AudioRecorder(),
     pickModel: { DictationModel.isEngineSupported ? DictationModel.selected : nil },
-    insertText: { TextInserter.insert($0) })
+    insertText: { TextInserter.shared.insert($0) })
 
   enum State {
     case idle
