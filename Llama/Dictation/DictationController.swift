@@ -67,6 +67,10 @@ final class DictationController {
   private var startedAt = Date.distantPast
   private var limitTimer: Timer?
   private var transcription: Task<Void, Never>?
+  /// The recording being transcribed. Kept for a retry until its text is
+  /// there, then let go: it's what a dictation holds the most of -- 2 million
+  /// samples for the longest -- and a Rewrite can take seconds more.
+  private var pending: Recording?
   /// What hears a recording in progress, with a model that can.
   private var session: RealtimeTranscriber?
   /// Waits for the user to allow pasting, in System Settings.
@@ -303,7 +307,8 @@ final class DictationController {
     transcription = Task { [weak self] in
       try? await Task.sleep(for: Self.tail)
       guard let self, !Task.isCancelled else { return }
-      await self.transcribe(self.recorder.stop(), with: model)
+      self.pending = self.recorder.stop()
+      await self.transcribe(with: model)
     }
   }
 
@@ -317,6 +322,7 @@ final class DictationController {
     endRecording()
     transcription?.cancel()
     transcription = nil
+    pending = nil
     session?.cancel()
     session = nil
     _ = recorder.stop()
@@ -369,9 +375,33 @@ final class DictationController {
 
   // MARK: - Text
 
-  private func transcribe(
-    _ recording: Recording, with model: Model, isRetry: Bool = false
-  ) async {
+  /// Turns `pending` into text, and the text into what's inserted.
+  private func transcribe(with model: Model, isRetry: Bool = false) async {
+    guard var text = await transcription(with: model, isRetry: isRetry) else { return }
+    pending = nil
+    if DictationModel.takesVocabulary(model),
+      Transcriber.isVocabularyEcho(text, vocabulary: UserSettings.dictationVocabulary)
+    {
+      text = ""
+    }
+    if !text.isEmpty, UserSettings.dictationRewrites,
+      let rewriter = DictationModel.rewriter(for: model)
+    {
+      hud.model.step = .rewriting
+      text = await Rewriter.rewrite(
+        text, modelId: rewriter.id, instructions: UserSettings.dictationRewritePrompt,
+        server: server)
+      guard !Task.isCancelled else { return }
+    }
+    deliver(text)
+  }
+
+  /// The Transcription of `pending`, or nil when there's none to go on with:
+  /// nothing was heard, the server failed, or the dictation was dropped. Says
+  /// so where it has to. The recording is only held here, for this to return
+  /// before a Rewrite.
+  private func transcription(with model: Model, isRetry: Bool) async -> String? {
+    guard let recording = pending else { return nil }
     let session = session
     self.session = nil
     // The level can be wrong about speech: a retry is the user saying there is
@@ -380,32 +410,20 @@ final class DictationController {
     if speech == nil, let session, !session.text.isEmpty { speech = recording.afterOpening }
     guard let speech else {
       session?.cancel()
+      pending = nil
       reportNothingHeard(in: recording, model: model, isRetry: isRetry)
-      return
+      return nil
     }
     do {
-      var text = try await text(of: speech, with: model, session: session)
+      let text = try await text(of: speech, with: model, session: session)
         .trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !Task.isCancelled else { return }
-      if DictationModel.takesVocabulary(model),
-        Transcriber.isVocabularyEcho(text, vocabulary: UserSettings.dictationVocabulary)
-      {
-        text = ""
-      }
-      if !text.isEmpty, UserSettings.dictationRewrites,
-        let rewriter = DictationModel.rewriter(for: model)
-      {
-        hud.model.step = .rewriting
-        text = await Rewriter.rewrite(
-          text, modelId: rewriter.id, instructions: UserSettings.dictationRewritePrompt,
-          server: server)
-        guard !Task.isCancelled else { return }
-      }
-      deliver(text)
+      return Task.isCancelled ? nil : text
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return nil }
       logger.error("Transcription failed: \(error.localizedDescription, privacy: .public)")
+      pending = nil
       fail(Self.message(for: error), recording: recording, model: model)
+      return nil
     }
   }
 
@@ -478,7 +496,7 @@ final class DictationController {
     // reached. And no word of the shortcut, which would drop it.
     hud.show(
       .init(
-        title: "Nothing heard", recording: recording,
+        title: "Nothing heard", kept: .init(recording),
         actions: [
           .init(title: "Dismiss") { [weak self] in self?.cancel() },
           .init(title: "Transcribe anyway") { [weak self] in self?.retry() },
@@ -556,7 +574,7 @@ final class DictationController {
     state = .failed(recording, model)
     hud.show(
       .init(
-        symbol: .warning, title: message, recording: recording,
+        symbol: .warning, title: message, kept: .init(recording),
         actions: [
           .init(title: "Dismiss") { [weak self] in self?.cancel() },
           .init(title: "Retry") { [weak self] in self?.retry() },
@@ -565,13 +583,15 @@ final class DictationController {
 
   func retry() {
     guard case .failed(let recording, let model) = state else { return }
+    // Out of the state, so the attempt is what holds it.
+    pending = recording
     state = .transcribing(model)
     registerEscape()
     hud.model.step = Self.loadingStep(for: model)
     hud.showTranscribing(recording, isCancelable: canCancel, modelName: Self.name(of: model))
     server.prepare(model.id)
     transcription = Task { [weak self] in
-      await self?.transcribe(recording, with: model, isRetry: true)
+      await self?.transcribe(with: model, isRetry: true)
     }
   }
 

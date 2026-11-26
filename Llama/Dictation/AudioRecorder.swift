@@ -52,11 +52,13 @@ class AudioRecorder {
     opening = isBluetooth ? MicrophoneOpening() : nil
   }
 
-  /// Stops recording and returns what was captured. Audio arrives in buffers
-  /// of about 100 ms, and the one being filled is dropped -- callers let the
-  /// recorder run a moment past the end (`DictationController.tail`).
+  /// Stops recording and hands over what was captured, keeping none of it.
+  /// Audio arrives in buffers of about 100 ms, and the one being filled is
+  /// dropped -- callers let the recorder run a moment past the end
+  /// (`DictationController.tail`).
   func stop() -> Recording {
     stopEngine()
+    defer { recording = Recording() }
     return recording
   }
 
