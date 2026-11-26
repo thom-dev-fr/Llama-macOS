@@ -1,7 +1,8 @@
 import Foundation
 import os.log
 
-/// Cleans up a Transcription with the model that made it.
+/// Cleans up a Transcription, with the model that made it or another chat
+/// model (see `DictationModel.rewriter(for:)`).
 ///
 /// From the text rather than from the audio: asked for a clean version straight
 /// from the recording, Gemma keeps "Tuesday, no sorry, Wednesday" as it was

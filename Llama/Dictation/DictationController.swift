@@ -182,7 +182,15 @@ final class DictationController {
     limitTimer = timer
 
     // Recording doesn't wait for the model: it loads while the user speaks.
+    // So does the one that rewrites, if the user wants it: the router keeps it
+    // beside it while memory allows, and else unloads the least recently used
+    // to fit. Without it, it loads once the Transcription is there.
     LlamaServer.shared.prepareModel(id: model.id)
+    if UserSettings.dictationRewrites, UserSettings.dictationPreloadsRewriter,
+      let rewriter = DictationModel.rewriter(for: model), rewriter.id != model.id
+    {
+      LlamaServer.shared.prepareModel(id: rewriter.id)
+    }
     switch DictationModel.route(for: model) {
     case .live:
       session = startSession(with: model)
@@ -345,6 +353,14 @@ final class DictationController {
       {
         text = ""
       }
+      if !text.isEmpty, UserSettings.dictationRewrites,
+        let rewriter = DictationModel.rewriter(for: model)
+      {
+        hud.model.step = .rewriting
+        text = await Rewriter.rewrite(
+          text, modelId: rewriter.id, instructions: UserSettings.dictationRewritePrompt)
+        guard !Task.isCancelled else { return }
+      }
       deliver(text)
     } catch {
       guard !Task.isCancelled else { return }
@@ -363,11 +379,7 @@ final class DictationController {
       if session == nil { running.append(speech.samples) }
       return try await Self.finish(running)
     case .prompted:
-      let text = try await promptedText(of: speech, with: model, session: session)
-      guard UserSettings.dictationRewrites, DictationModel.rewrites(model) else { return text }
-      hud.model.step = .rewriting
-      return await Rewriter.rewrite(
-        text, modelId: model.id, instructions: UserSettings.dictationRewritePrompt)
+      return try await promptedText(of: speech, with: model, session: session)
     case .batch, nil:
       try await waitForServer()
       return try await Transcriber.transcribe(
