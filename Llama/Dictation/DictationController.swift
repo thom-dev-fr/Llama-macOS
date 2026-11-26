@@ -34,6 +34,10 @@ final class DictationController {
   /// and the wait for the text grows with it.
   static let maxDuration: TimeInterval = 120
   private static let countdown: TimeInterval = 10
+  /// The shortest speech a chat model is trusted with as it's recorded. The
+  /// silence around it can't be cut then, and Gemma writes "1.7" for a lone
+  /// word in a lot of it. Cut to size it's understood, and as fast.
+  private static let minStreamed: TimeInterval = 3
   /// How long the microphone may take to open before the HUD says it's waiting.
   private static let slowMicrophone: TimeInterval = 0.4
 
@@ -52,8 +56,8 @@ final class DictationController {
   private var startedAt = Date.distantPast
   private var limitTimer: Timer?
   private var transcription: Task<Void, Never>?
-  /// The session of a recording in progress with a Live Model.
-  private var live: LiveTranscriber?
+  /// What hears a recording in progress, with a model that can.
+  private var session: RealtimeTranscriber?
   /// Waits for the user to allow pasting, in System Settings.
   private var accessWait: Task<Void, Never>?
 
@@ -179,25 +183,36 @@ final class DictationController {
 
     // Recording doesn't wait for the model: it loads while the user speaks.
     LlamaServer.shared.prepareModel(id: model.id)
-    if DictationModel.route(for: model) == .live {
-      live = startLive(with: model)
+    switch DictationModel.route(for: model) {
+    case .live:
+      session = startSession(with: model)
+    case .prompted:
+      session = startSession(
+        with: model,
+        instruction: Transcriber.instruction(
+          language: UserSettings.dictationLanguage, vocabulary: UserSettings.dictationVocabulary))
+    case .batch, nil:
+      break
     }
   }
 
-  private func startLive(with model: Model) -> LiveTranscriber {
-    let live = LiveTranscriber(modelId: model.id) { [weak self] text in
+  private func startSession(
+    with model: Model, instruction: String? = nil
+  ) -> RealtimeTranscriber {
+    let session = RealtimeTranscriber(modelId: model.id, instruction: instruction) {
+      [weak self] text in
       self?.hud.model.liveText = text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     Task { [weak self] in
       try? await self?.waitForServer()
-      live.connect()
+      session.connect()
     }
-    return live
+    return session
   }
 
   private func didRecord(_ samples: [Int16]) {
     // Not only while recording: the tail is part of the dictation too.
-    live?.append(samples)
+    session?.append(samples)
     guard case .recording = state, recorder.isLive else { return }
     if !hud.model.isMicrophoneLive {
       hud.model.isMicrophoneLive = true
@@ -227,8 +242,8 @@ final class DictationController {
   private func recordingDidFail(_ error: Error) {
     guard case .recording(let model, _) = state else { return }
     endRecording()
-    live?.cancel()
-    live = nil
+    session?.cancel()
+    session = nil
     fail("The microphone was disconnected", recording: recorder.stop(), model: model)
   }
 
@@ -255,8 +270,8 @@ final class DictationController {
     endRecording()
     transcription?.cancel()
     transcription = nil
-    live?.cancel()
-    live = nil
+    session?.cancel()
+    session = nil
     _ = recorder.stop()
     finishDictation()
     hideHUD()
@@ -310,19 +325,19 @@ final class DictationController {
   private func transcribe(
     _ recording: Recording, with model: Model, isRetry: Bool = false
   ) async {
-    let live = live
-    self.live = nil
+    let session = session
+    self.session = nil
     // The level can be wrong about speech: a retry is the user saying there is
     // some, and so is text they have watched appear.
     var speech = recording.trimmedToSpeech(leniently: isRetry)
-    if speech == nil, let live, !live.text.isEmpty { speech = recording }
+    if speech == nil, let session, !session.text.isEmpty { speech = recording }
     guard let speech else {
-      live?.cancel()
+      session?.cancel()
       reportNothingHeard(in: recording, model: model, isRetry: isRetry)
       return
     }
     do {
-      let text = try await text(of: speech, with: model, live: live)
+      let text = try await text(of: speech, with: model, session: session)
       guard !Task.isCancelled else { return }
       deliver(text.trimmingCharacters(in: .whitespacesAndNewlines))
     } catch {
@@ -333,23 +348,16 @@ final class DictationController {
   }
 
   private func text(
-    of speech: Recording, with model: Model, live: LiveTranscriber?
+    of speech: Recording, with model: Model, session: RealtimeTranscriber?
   ) async throws -> String {
     switch DictationModel.route(for: model) {
     case .live:
       // A retry has no session under way; the recording goes in all at once.
-      let session = live ?? startLive(with: model)
-      if live == nil { session.append(speech.samples) }
-      return try await withTaskCancellationHandler {
-        try await session.finish()
-      } onCancel: {
-        Task { @MainActor in session.cancel() }
-      }
+      let running = session ?? startSession(with: model)
+      if session == nil { running.append(speech.samples) }
+      return try await Self.finish(running)
     case .prompted:
-      try await waitForServer()
-      let text = try await Transcriber.transcribeByPrompt(
-        speech, modelId: model.id, language: UserSettings.dictationLanguage,
-        vocabulary: UserSettings.dictationVocabulary)
+      let text = try await promptedText(of: speech, with: model, session: session)
       guard UserSettings.dictationRewrites, DictationModel.rewrites(model) else { return text }
       hud.model.step = .rewriting
       return await Rewriter.rewrite(
@@ -358,6 +366,43 @@ final class DictationController {
       try await waitForServer()
       return try await Transcriber.transcribe(
         speech, modelId: model.id, language: UserSettings.dictationLanguage)
+    }
+  }
+
+  /// What a chat model that listens makes of `speech`: from the session that
+  /// heard it, or else from the recording.
+  private func promptedText(
+    of speech: Recording, with model: Model, session: RealtimeTranscriber?
+  ) async throws -> String {
+    if let session {
+      if speech.duration < Self.minStreamed {
+        session.cancel()
+      } else {
+        do {
+          return try await Self.finish(session, maxTokens: Transcriber.maxTokens(for: speech))
+        } catch {
+          try Task.checkCancellation()
+          logger.error(
+            "Realtime session failed, sending the recording: \(error.localizedDescription, privacy: .public)"
+          )
+          // The recording is written from the start.
+          hud.model.liveText = ""
+        }
+      }
+    }
+    try await waitForServer()
+    return try await Transcriber.transcribeByPrompt(
+      speech, modelId: model.id, language: UserSettings.dictationLanguage,
+      vocabulary: UserSettings.dictationVocabulary)
+  }
+
+  private static func finish(
+    _ session: RealtimeTranscriber, maxTokens: Int? = nil
+  ) async throws -> String {
+    try await withTaskCancellationHandler {
+      try await session.finish(maxTokens: maxTokens)
+    } onCancel: {
+      Task { @MainActor in session.cancel() }
     }
   }
 

@@ -59,7 +59,7 @@ final class DictationHUDModel {
   var inputName: String?
   /// Microphone levels, from 0 to 1, the last one now.
   var levels: [Float] = []
-  /// The text so far, from a Live Model. Empty with any other.
+  /// The text so far, from a model that shows it as it writes. Empty with any other.
   var liveText = ""
   /// How long the user has been speaking, then how long they spoke.
   var duration: TimeInterval = 0

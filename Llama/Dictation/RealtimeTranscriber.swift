@@ -1,9 +1,10 @@
 import Foundation
 
-/// One dictation with a Live Model, over the server's `/v1/realtime`: audio
-/// goes in as it's recorded, text comes out while the user speaks.
+/// One dictation over the server's `/v1/realtime`: audio goes in as it's
+/// recorded. Text comes out while the user speaks with a Live Model, and once
+/// they're done with a chat model that listens.
 @MainActor
-final class LiveTranscriber {
+final class RealtimeTranscriber {
   private let modelId: String
   private let onText: (String) -> Void
 
@@ -21,6 +22,10 @@ final class LiveTranscriber {
   private var completed = ""
   private var current = ""
   private var isFinishing = false
+  /// How many tokens the model has written, and the most it may. The server
+  /// doesn't say when that's what ended the text.
+  private var written = 0
+  private var maxTokens: Int?
   /// When the server was last heard from, or asked to finish.
   private var lastHeard = Date()
   /// How long the server may go without a word once the audio has ended. Not a
@@ -33,8 +38,9 @@ final class LiveTranscriber {
   /// The text so far.
   var text: String { completed + current }
 
-  /// `onText` gets the whole text so far each time it grows.
-  init(modelId: String, onText: @escaping (String) -> Void) {
+  /// `instruction` is what a chat model is asked to do with the audio; a Live
+  /// Model takes none. `onText` gets the whole text so far each time it grows.
+  init(modelId: String, instruction: String? = nil, onText: @escaping (String) -> Void) {
     self.modelId = modelId
     self.onText = onText
     (outbox, enqueue) = AsyncStream.makeStream()
@@ -45,12 +51,16 @@ final class LiveTranscriber {
     config.timeoutIntervalForRequest = 300
     session = URLSession(configuration: config)
 
-    send([
-      "type": "session.update",
-      "session": [
-        "audio": ["input": ["format": ["type": "audio/pcm", "rate": Recording.sampleRate]]]
-      ],
-    ])
+    var input: [String: Any] = ["format": ["type": "audio/pcm", "rate": Recording.sampleRate]]
+    var update: [String: Any] = [:]
+    if let instruction {
+      // Otherwise the server has a conversation with a chat model, whatever
+      // intent the URL gives.
+      update["type"] = "transcription"
+      input["transcription"] = ["prompt": instruction]
+    }
+    update["audio"] = ["input": input]
+    send(["type": "session.update", "session": update])
   }
 
   /// Connects. The router loads the model before the first event comes back;
@@ -99,9 +109,14 @@ final class LiveTranscriber {
     }
   }
 
-  /// Ends the audio and returns the whole text.
-  func finish() async throws -> String {
+  /// Ends the audio and returns the whole text. Fails when a chat model writes
+  /// `maxTokens`, which a Live Model isn't held to.
+  func finish(maxTokens: Int? = nil) async throws -> String {
     isFinishing = true
+    if let maxTokens {
+      self.maxTokens = maxTokens
+      send(["type": "session.update", "session": ["max_output_tokens": maxTokens]])
+    }
     send(["type": "input_audio_buffer.commit", "final": true])
     lastHeard = Date()
     let timeout = Task { [weak self] in
@@ -151,13 +166,19 @@ final class LiveTranscriber {
   private func handle(_ event: Event) {
     switch event.type {
     case "conversation.item.input_audio_transcription.delta":
+      written += 1
       current += event.delta ?? ""
       onText(text)
     case "conversation.item.input_audio_transcription.completed":
       completed += event.transcript ?? current
       current = ""
       onText(text)
-      if isFinishing { end(with: .success(completed)) }
+      guard isFinishing else { break }
+      if let maxTokens, written >= maxTokens {
+        end(with: .failure(Transcriber.ServerError.lostTrack))
+      } else {
+        end(with: .success(completed))
+      }
     case "error":
       end(
         with: .failure(

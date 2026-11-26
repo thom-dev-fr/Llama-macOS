@@ -14,8 +14,9 @@ enum DictationModel {
     case batch
     /// `/v1/realtime`, while the user speaks -- a Live Model.
     case live
-    /// `POST /v1/chat/completions`, once the recording is complete -- a chat
-    /// model that listens, asked to transcribe.
+    /// A chat model that listens, asked to transcribe. It hears the recording
+    /// through `/v1/realtime` as it's made, and writes once that's complete; or
+    /// all at once through `POST /v1/chat/completions`.
     case prompted
   }
 
