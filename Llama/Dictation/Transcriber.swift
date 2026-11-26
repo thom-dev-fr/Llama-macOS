@@ -15,8 +15,9 @@ enum Transcriber {
   /// or nil to let the model detect it. `vocabulary` goes in the `prompt`,
   /// which takes the place of the server's own request to the model ("Transcribe
   /// audio to text"), so the prompt starts with it.
-  static func transcribe(
-    _ recording: Recording, modelId: String, language: String?, vocabulary: [String] = []
+  @MainActor static func transcribe(
+    _ recording: Recording, modelId: String, language: String?, vocabulary: [String] = [],
+    server: DictationServer
   ) async throws -> String {
     let boundary = "llama-\(UUID().uuidString)"
     var body = Data()
@@ -52,7 +53,7 @@ enum Transcriber {
     // was never read from disk since boot.
     request.timeoutInterval = 180
 
-    let data = try await send(request)
+    let data = try await send(request, to: server)
     guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
       throw ServerError(message: "The server's answer couldn't be read")
     }
@@ -64,8 +65,9 @@ enum Transcriber {
   }
 
   /// Transcribes `recording` by asking `modelId`, a chat model that listens.
-  static func transcribeByPrompt(
-    _ recording: Recording, modelId: String, language: String?, vocabulary: [String]
+  @MainActor static func transcribeByPrompt(
+    _ recording: Recording, modelId: String, language: String?, vocabulary: [String],
+    server: DictationServer
   ) async throws -> String {
     let speech = recording.padded(to: 1.5)
     return try await chat(
@@ -81,7 +83,7 @@ enum Transcriber {
           ],
         ]
       ],
-      modelId: modelId, maxTokens: maxTokens(for: recording))
+      modelId: modelId, maxTokens: maxTokens(for: recording), server: server)
   }
 
   /// What a chat model that listens is asked to do.
@@ -132,8 +134,8 @@ enum Transcriber {
   }
 
   /// Sends `messages` and returns the answer.
-  static func chat(
-    _ messages: [[String: Any]], modelId: String, maxTokens: Int
+  @MainActor static func chat(
+    _ messages: [[String: Any]], modelId: String, maxTokens: Int, server: DictationServer
   ) async throws -> String {
     var request = URLRequest(url: try url(path: "/v1/chat/completions"))
     request.httpMethod = "POST"
@@ -148,7 +150,7 @@ enum Transcriber {
       "chat_template_kwargs": ["enable_thinking": false],
     ])
 
-    let data = try await send(request)
+    let data = try await send(request, to: server)
     guard let choice = try? JSONDecoder().decode(ChatResponse.self, from: data).choices.first
     else { throw ServerError(message: "The server's answer couldn't be read") }
     if choice.finish_reason == "length" {
@@ -174,12 +176,12 @@ enum Transcriber {
     return url
   }
 
-  /// Sends `request` and returns the body of a successful response.
-  private static func send(_ request: URLRequest) async throws -> Data {
-    // Ephemeral: what the user said has no business in an on-disk cache.
-    let session = URLSession(configuration: .ephemeral)
-    defer { session.finishTasksAndInvalidate() }
-    let (data, response) = try await session.data(for: request)
+  /// Sends `request` once `server` is up, and returns the body of a
+  /// successful response.
+  @MainActor private static func send(
+    _ request: URLRequest, to server: DictationServer
+  ) async throws -> Data {
+    let (data, response) = try await server.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       let message = try? JSONDecoder().decode(ErrorResponse.self, from: data).error.message
       throw ServerError(message: message ?? "The server couldn't transcribe the recording")

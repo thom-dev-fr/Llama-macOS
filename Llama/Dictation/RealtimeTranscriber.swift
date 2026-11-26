@@ -6,10 +6,12 @@ import Foundation
 @MainActor
 final class RealtimeTranscriber {
   private let modelId: String
+  private let server: DictationServer
   private let onText: (String) -> Void
 
-  private let session: URLSession
-  private var socket: URLSessionWebSocketTask?
+  private var socket: DictationServer.Socket?
+  /// Waits for the server, then opens the socket.
+  private var connecting: Task<Void, Never>?
   private var receiving: Task<Void, Never>?
   private var sending: Task<Void, Never>?
 
@@ -40,16 +42,14 @@ final class RealtimeTranscriber {
 
   /// `instruction` is what a chat model is asked to do with the audio; a Live
   /// Model takes none. `onText` gets the whole text so far each time it grows.
-  init(modelId: String, instruction: String? = nil, onText: @escaping (String) -> Void) {
+  init(
+    modelId: String, instruction: String? = nil, server: DictationServer,
+    onText: @escaping (String) -> Void
+  ) {
     self.modelId = modelId
+    self.server = server
     self.onText = onText
     (outbox, enqueue) = AsyncStream.makeStream()
-
-    let config = URLSessionConfiguration.ephemeral
-    // This also bounds how long the socket may go without receiving anything,
-    // which a pause in the dictation makes it do.
-    config.timeoutIntervalForRequest = 300
-    session = URLSession(configuration: config)
 
     var input: [String: Any] = ["format": ["type": "audio/pcm", "rate": Recording.sampleRate]]
     var update: [String: Any] = [:]
@@ -63,9 +63,22 @@ final class RealtimeTranscriber {
     send(["type": "session.update", "session": update])
   }
 
-  /// Connects. The router loads the model before the first event comes back;
-  /// what's sent meanwhile is transcribed then.
+  /// Connects once the server is up, and fails if it won't be. The router
+  /// loads the model before the first event comes back; what's sent meanwhile
+  /// is transcribed then.
   func connect() {
+    connecting = Task { [weak self, server] in
+      do {
+        try await server.waitUntilUp()
+      } catch {
+        self?.end(with: .failure(error))
+        return
+      }
+      self?.open()
+    }
+  }
+
+  private func open() {
     // Canceled while it waited for the server.
     guard outcome == nil else { return }
     do {
@@ -75,15 +88,14 @@ final class RealtimeTranscriber {
           URLQueryItem(name: "model", value: modelId),
           URLQueryItem(name: "intent", value: "transcription"),
         ])
-      let socket = session.webSocketTask(with: url)
+      let socket = server.open(url)
       self.socket = socket
-      socket.resume()
       receiving = Task { [weak self] in await self?.receive(from: socket) }
       sending = Task { [weak self, outbox] in
         // One at a time: audio has to arrive in order.
         for await message in outbox {
           do {
-            try await socket.send(.string(message))
+            try await socket.send(message)
           } catch {
             // The receiving side sees the socket fail too, and knows better
             // why: an error event may be waiting there.
@@ -148,10 +160,10 @@ final class RealtimeTranscriber {
     enqueue.yield(String(decoding: data, as: UTF8.self))
   }
 
-  private func receive(from socket: URLSessionWebSocketTask) async {
+  private func receive(from socket: DictationServer.Socket) async {
     while outcome == nil {
       do {
-        guard case .string(let text) = try await socket.receive() else { continue }
+        let text = try await socket.receive()
         lastHeard = Date()
         guard let event = try? JSONDecoder().decode(Event.self, from: Data(text.utf8)) else {
           continue
@@ -195,10 +207,10 @@ final class RealtimeTranscriber {
     waiter?.resume(with: result)
     waiter = nil
     enqueue.finish()
+    connecting?.cancel()
     sending?.cancel()
     receiving?.cancel()
-    socket?.cancel(with: .normalClosure, reason: nil)
-    session.finishTasksAndInvalidate()
+    socket?.close()
   }
 
   private struct Event: Decodable {

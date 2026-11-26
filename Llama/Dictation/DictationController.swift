@@ -11,9 +11,12 @@ import os.log
 /// recording at any point before the text arrives.
 @MainActor
 final class DictationController {
-  static let shared = DictationController()
+  static let shared = DictationController(
+    server: .managed, recorder: AudioRecorder(),
+    pickModel: { DictationModel.isEngineSupported ? DictationModel.selected : nil },
+    insertText: { TextInserter.insert($0) })
 
-  private enum State {
+  enum State {
     case idle
     /// With the model picked when it began: the pick can change meanwhile.
     case recording(Model, handsFree: Bool)
@@ -42,9 +45,15 @@ final class DictationController {
   private static let slowMicrophone: TimeInterval = 0.4
 
   private let logger = Logger(subsystem: Logging.subsystem, category: "Dictation")
-  private let hud = DictationHUD()
-  private let recorder = AudioRecorder()
-  private var state = State.idle
+  let hud = DictationHUD()
+  private let recorder: AudioRecorder
+  /// Where the audio goes, only once it's up.
+  private let server: DictationServer
+  /// The model a new dictation is to use, nil when there's none to.
+  private let pickModel: () -> Model?
+  /// Puts the text where the user is typing.
+  private let insertText: (String) -> TextInserter.Outcome
+  private(set) var state = State.idle
 
   private var hotkey: GlobalHotkey?
   /// Live only during a dictation, so Escape belongs to the app in front the
@@ -65,6 +74,18 @@ final class DictationController {
   /// text -- which can't be told from here. In memory only, until the next one.
   private(set) var lastText: String?
 
+  init(
+    server: DictationServer, recorder: AudioRecorder, pickModel: @escaping () -> Model?,
+    insertText: @escaping (String) -> TextInserter.Outcome
+  ) {
+    self.server = server
+    self.recorder = recorder
+    self.pickModel = pickModel
+    self.insertText = insertText
+    recorder.onChunk = { [weak self] in self?.didRecord($0) }
+    recorder.onFailure = { [weak self] in self?.recordingDidFail($0) }
+  }
+
   func start() {
     registerHotkey()
     modelStatusObserver = NotificationCenter.default.addObserver(
@@ -72,8 +93,6 @@ final class DictationController {
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.updateStep() }
     }
-    recorder.onChunk = { [weak self] in self?.didRecord($0) }
-    recorder.onFailure = { [weak self] in self?.recordingDidFail($0) }
   }
 
   /// (Re)register the hotkey from the current setting, as
@@ -107,7 +126,7 @@ final class DictationController {
 
   // MARK: - Shortcut
 
-  private func shortcutPressed() {
+  func shortcutPressed() {
     switch state {
     case .idle, .failed: begin()
     case .recording(let model, _): finish(with: model)
@@ -119,7 +138,7 @@ final class DictationController {
     pressedAt = Date()
   }
 
-  private func shortcutReleased() {
+  func shortcutReleased() {
     guard case .recording(let model, handsFree: false) = state else { return }
     if Date().timeIntervalSince(pressedAt) < Self.tapLimit {
       state = .recording(model, handsFree: true)
@@ -136,17 +155,17 @@ final class DictationController {
     state = .idle
     hideHUD()
 
-    guard DictationModel.isEngineSupported else {
-      hud.show(Self.engineMessage, for: .seconds(8))
+    guard let model = pickModel() else {
+      if !DictationModel.isEngineSupported {
+        hud.show(Self.engineMessage, for: .seconds(8))
+      } else {
+        // Nothing is picked by default: the right model depends on languages
+        // and memory, and silently loading one would be a surprise.
+        SettingsWindowController.shared.showSettings(tab: .dictation)
+      }
       return
     }
-    // Nothing is picked by default: the right model depends on languages and
-    // memory, and silently loading one would be a surprise.
-    guard let model = DictationModel.selected else {
-      SettingsWindowController.shared.showSettings(tab: .dictation)
-      return
-    }
-    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    switch recorder.permission {
     case .authorized:
       break
     case .notDetermined:
@@ -185,11 +204,11 @@ final class DictationController {
     // So does the one that rewrites, if the user wants it: the router keeps it
     // beside it while memory allows, and else unloads the least recently used
     // to fit. Without it, it loads once the Transcription is there.
-    LlamaServer.shared.prepareModel(id: model.id)
+    server.prepare(model.id)
     if UserSettings.dictationRewrites, UserSettings.dictationPreloadsRewriter,
       let rewriter = DictationModel.rewriter(for: model), rewriter.id != model.id
     {
-      LlamaServer.shared.prepareModel(id: rewriter.id)
+      server.prepare(rewriter.id)
     }
     switch DictationModel.route(for: model) {
     case .live:
@@ -207,14 +226,12 @@ final class DictationController {
   private func startSession(
     with model: Model, instruction: String? = nil
   ) -> RealtimeTranscriber {
-    let session = RealtimeTranscriber(modelId: model.id, instruction: instruction) {
-      [weak self] text in
+    let session = RealtimeTranscriber(
+      modelId: model.id, instruction: instruction, server: server
+    ) { [weak self] text in
       self?.hud.model.liveText = text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    Task { [weak self] in
-      try? await self?.waitForServer()
-      session.connect()
-    }
+    session.connect()
     return session
   }
 
@@ -274,7 +291,7 @@ final class DictationController {
   }
 
   /// Drops the dictation, whatever stage it's at.
-  private func cancel() {
+  func cancel() {
     endRecording()
     transcription?.cancel()
     transcription = nil
@@ -358,7 +375,8 @@ final class DictationController {
       {
         hud.model.step = .rewriting
         text = await Rewriter.rewrite(
-          text, modelId: rewriter.id, instructions: UserSettings.dictationRewritePrompt)
+          text, modelId: rewriter.id, instructions: UserSettings.dictationRewritePrompt,
+          server: server)
         guard !Task.isCancelled else { return }
       }
       deliver(text)
@@ -381,10 +399,10 @@ final class DictationController {
     case .prompted:
       return try await promptedText(of: speech, with: model, session: session)
     case .batch, nil:
-      try await waitForServer()
       return try await Transcriber.transcribe(
         speech, modelId: model.id, language: UserSettings.dictationLanguage,
-        vocabulary: DictationModel.takesVocabulary(model) ? UserSettings.dictationVocabulary : [])
+        vocabulary: DictationModel.takesVocabulary(model) ? UserSettings.dictationVocabulary : [],
+        server: server)
     }
   }
 
@@ -401,6 +419,8 @@ final class DictationController {
           return try await Self.finish(session, maxTokens: Transcriber.maxTokens(for: speech))
         } catch {
           try Task.checkCancellation()
+          // Asked over HTTP instead, it would wait for the server all over again.
+          if DictationServer.isUnavailable(error) { throw error }
           logger.error(
             "Realtime session failed, sending the recording: \(error.localizedDescription, privacy: .public)"
           )
@@ -409,10 +429,9 @@ final class DictationController {
         }
       }
     }
-    try await waitForServer()
     return try await Transcriber.transcribeByPrompt(
       speech, modelId: model.id, language: UserSettings.dictationLanguage,
-      vocabulary: UserSettings.dictationVocabulary)
+      vocabulary: UserSettings.dictationVocabulary, server: server)
   }
 
   private static func finish(
@@ -422,16 +441,6 @@ final class DictationController {
       try await session.finish(maxTokens: maxTokens)
     } onCancel: {
       Task { @MainActor in session.cancel() }
-    }
-  }
-
-  /// Waits out a server that's starting -- dictating right after launch, or
-  /// right after a setting restarted it. One that isn't starting is left to
-  /// fail at the request.
-  private func waitForServer() async throws {
-    let deadline = Date().addingTimeInterval(30)
-    while LlamaServer.shared.isLoading, Date() < deadline {
-      try await Task.sleep(for: .milliseconds(200))
     }
   }
 
@@ -480,7 +489,7 @@ final class DictationController {
   }
 
   private func insert(_ text: String) {
-    let outcome = TextInserter.insert(text)
+    let outcome = insertText(text)
     // From the menu, a dictation may be under way: what it shows matters more.
     guard case .idle = state else { return }
     switch outcome {
@@ -516,13 +525,13 @@ final class DictationController {
         ]))
   }
 
-  private func retry() {
+  func retry() {
     guard case .failed(let recording, let model) = state else { return }
     state = .transcribing(model)
     registerEscape()
     hud.model.step = Self.loadingStep(for: model)
     hud.showTranscribing(recording, isCancelable: canCancel, modelName: Self.name(of: model))
-    LlamaServer.shared.prepareModel(id: model.id)
+    server.prepare(model.id)
     transcription = Task { [weak self] in
       await self?.transcribe(recording, with: model, isRetry: true)
     }
