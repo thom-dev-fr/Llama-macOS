@@ -6,7 +6,8 @@ import Foundation
 /// audio doesn't make a model transcribe it: nothing in a model's header or in
 /// the server's `/props` says it won't answer a dictated question instead of
 /// writing it down, or drift into another language -- or how it has to be asked
-/// not to. A family is added here once it has been tried.
+/// not to. A family belongs here once it has been tried; those that haven't
+/// say so.
 enum DictationModel {
   /// How the server turns a recording into text for a given model.
   enum Route: Equatable {
@@ -15,8 +16,9 @@ enum DictationModel {
     /// `/v1/realtime`, while the user speaks -- a Live Model.
     case live
     /// A chat model that listens, asked to transcribe. It hears the recording
-    /// through `/v1/realtime` as it's made, and writes once that's complete; or
-    /// all at once through `POST /v1/chat/completions`.
+    /// through `/v1/realtime` as it's made when it can (see
+    /// `streamsWhilePrompted`), and writes once that's complete; or all at once
+    /// through `POST /v1/chat/completions`.
     case prompted
   }
 
@@ -40,16 +42,43 @@ enum DictationModel {
     // French speech into English.
     case "lfm3a": .batch
     case "voxtral_rt": .live
-    // Gemma 4. Not `.batch`: asked the server's way, it answers what's said.
-    case "gemma4a": .prompted
+    // Gemma 4: E2B and E4B (`gemma4a`), 12B (`gemma4ua`, the "unified"
+    // towers). Not `.batch`: asked the server's way, it answers what's said.
+    // 12B not tried yet.
+    case "gemma4a", "gemma4ua": .prompted
+    // Qwen3-ASR, the most faithful tried: 3% of words wrong where Gemma 4 E2B
+    // gets 17%. Qwen3-Omni has the same audio tower but chats, and also sees
+    // images: it isn't one.
+    case "qwen3a" where !model.hasVisionSupport: .batch
+    // Granite Speech 4.1: 19% of words wrong, no capitals, and English for a
+    // word or two of French.
+    case "granite_speech": .batch
+    // Not tried yet. LFM2-Audio and LFM2.5-Audio, which the server asks its own
+    // way ("Perform ASR."), and Nemotron Transcribe, made only to transcribe.
+    case "lfm2a", "nemotron_transcribe": .batch
     default: nil
     }
   }
 
-  /// Whether `model` can be given a vocabulary. LFM3 can't: it takes one, but
-  /// writes it out at the start of the text.
+  /// Whether `model`, prompted, can hear the recording as it's made. llama.cpp
+  /// streams audio into few of its encoders (`mtmd_support_audio_stream`);
+  /// the others get the recording once it's complete.
+  static func streamsWhilePrompted(_ model: Model) -> Bool {
+    model.scannedAudioProjector == "gemma4a"
+  }
+
+  /// Whether `model` can be given a vocabulary: those that spell more of its
+  /// words right with it, and don't write it out over speech. LFM3 takes one,
+  /// but writes it out at the start of the text. Over silence, all those tried
+  /// write it out (see `Transcriber.isVocabularyEcho`).
   static func takesVocabulary(_ model: Model) -> Bool {
-    route(for: model) == .prompted
+    switch route(for: model) {
+    case .prompted: true
+    // Spelled right with one: Qwen3-ASR 37 rare words out of 42 instead of 22,
+    // Granite Speech 24 instead of 7.
+    case .batch: ["qwen3a", "granite_speech"].contains(model.scannedAudioProjector)
+    case .live, nil: false
+    }
   }
 
   /// Whether `model` can rewrite what it transcribes: it chats, so it can be

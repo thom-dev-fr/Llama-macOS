@@ -12,9 +12,11 @@ enum Transcriber {
   }
 
   /// Transcribes `recording` with `modelId`. `language` is an ISO 639-1 code,
-  /// or nil to let the model detect it.
+  /// or nil to let the model detect it. `vocabulary` goes in the `prompt`,
+  /// which takes the place of the server's own request to the model ("Transcribe
+  /// audio to text"), so the prompt starts with it.
   static func transcribe(
-    _ recording: Recording, modelId: String, language: String?
+    _ recording: Recording, modelId: String, language: String?, vocabulary: [String] = []
   ) async throws -> String {
     let boundary = "llama-\(UUID().uuidString)"
     var body = Data()
@@ -28,6 +30,12 @@ enum Transcriber {
     field("model", modelId)
     field("max_tokens", String(maxTokens))
     if let language { field("language", language) }
+    if !vocabulary.isEmpty {
+      field(
+        "prompt",
+        "Transcribe audio to text. These words may come up, spelled like this: "
+          + "\(vocabulary.joined(separator: ", ")).")
+    }
     body.append(
       Data(
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
@@ -100,6 +108,19 @@ enum Transcriber {
         "\n* These words may come up, spelled like this: \(vocabulary.joined(separator: ", "))."
     }
     return prompt
+  }
+
+  /// Whether `text` is the vocabulary written out rather than heard: nothing
+  /// but its words, two terms of it or more. What models given one write over
+  /// silence or noise, all of it or its first terms. A single term may well
+  /// have been said.
+  static func isVocabularyEcho(_ text: String, vocabulary: [String]) -> Bool {
+    func words(_ string: String) -> [String] {
+      string.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+    let said = Set(words(text))
+    guard !said.isEmpty, said.isSubset(of: Set(vocabulary.flatMap(words))) else { return false }
+    return vocabulary.filter { !words($0).isEmpty && Set(words($0)).isSubset(of: said) }.count >= 2
   }
 
   /// The most a model may write about `recording`. Speech runs at about four

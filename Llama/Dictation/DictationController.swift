@@ -186,12 +186,12 @@ final class DictationController {
     switch DictationModel.route(for: model) {
     case .live:
       session = startSession(with: model)
-    case .prompted:
+    case .prompted where DictationModel.streamsWhilePrompted(model):
       session = startSession(
         with: model,
         instruction: Transcriber.instruction(
           language: UserSettings.dictationLanguage, vocabulary: UserSettings.dictationVocabulary))
-    case .batch, nil:
+    case .prompted, .batch, nil:
       break
     }
   }
@@ -337,9 +337,15 @@ final class DictationController {
       return
     }
     do {
-      let text = try await text(of: speech, with: model, session: session)
+      var text = try await text(of: speech, with: model, session: session)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
       guard !Task.isCancelled else { return }
-      deliver(text.trimmingCharacters(in: .whitespacesAndNewlines))
+      if DictationModel.takesVocabulary(model),
+        Transcriber.isVocabularyEcho(text, vocabulary: UserSettings.dictationVocabulary)
+      {
+        text = ""
+      }
+      deliver(text)
     } catch {
       guard !Task.isCancelled else { return }
       logger.error("Transcription failed: \(error.localizedDescription, privacy: .public)")
@@ -365,7 +371,8 @@ final class DictationController {
     case .batch, nil:
       try await waitForServer()
       return try await Transcriber.transcribe(
-        speech, modelId: model.id, language: UserSettings.dictationLanguage)
+        speech, modelId: model.id, language: UserSettings.dictationLanguage,
+        vocabulary: DictationModel.takesVocabulary(model) ? UserSettings.dictationVocabulary : [])
     }
   }
 
