@@ -156,11 +156,19 @@ final class Harness {
 
   /// Dictates `samples` hands-free: a tap to start, a tap to stop.
   func dictate(_ samples: [Int16]) {
-    controller.shortcutPressed()
-    controller.shortcutReleased()
+    tap()
     recorder.receive(samples, levels: [])
-    controller.shortcutPressed()
+    controller.shortcutPressed(at: Harness.now)
   }
+
+  /// A 50 ms press of the shortcut.
+  func tap() {
+    let time = Harness.now
+    controller.shortcutPressed(at: time)
+    controller.shortcutReleased(at: time + 0.05)
+  }
+
+  static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
   var isFailed: Bool {
     if case .failed = controller.state { return true }
