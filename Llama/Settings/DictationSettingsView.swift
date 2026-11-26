@@ -9,6 +9,9 @@ struct DictationSettingsView: View {
   @State private var rewrites = UserSettings.dictationRewrites
   @State private var rewritePrompt =
     UserSettings.dictationRewritePrompt ?? Rewriter.defaultInstructions
+  @State private var rewriteModelId = UserSettings.dictationRewriteModelId
+  @State private var preloadsRewriter = UserSettings.dictationPreloadsRewriter
+  @State private var rewriters = DictationModel.rewriters
   @State private var models = DictationModel.eligible
   @State private var isEngineSupported = DictationModel.isEngineSupported
   @State private var canRecord = DictationPermissions.canRecord
@@ -47,7 +50,7 @@ struct DictationSettingsView: View {
       }
 
       #if DEBUG
-        if let selectedModel, DictationModel.rewrites(selectedModel) { rewriteSection }
+        if let selectedModel { rewriteSection(for: selectedModel) }
       #endif
 
       Section {
@@ -70,6 +73,7 @@ struct DictationSettingsView: View {
     // usable), and both change what can be picked.
     .onReceive(NotificationCenter.default.publisher(for: .LBModelDownloadedListDidChange)) { _ in
       models = DictationModel.eligible
+      rewriters = DictationModel.rewriters
     }
     .onReceive(NotificationCenter.default.publisher(for: .LBDictationModelDidChange)) { _ in
       modelId = UserSettings.dictationModelId
@@ -214,7 +218,7 @@ struct DictationSettingsView: View {
 
   #if DEBUG
     /// Held back from release builds -- see `UserSettings.dictationRewrites`.
-    private var rewriteSection: some View {
+    private func rewriteSection(for model: Model) -> some View {
       Section {
         SettingRow(
           title: "Rewrite",
@@ -229,6 +233,8 @@ struct DictationSettingsView: View {
         }
 
         if rewrites {
+          rewriteModelRow(for: model)
+
           VStack(alignment: .leading, spacing: 6) {
             HStack {
               Text("Instructions")
@@ -251,6 +257,56 @@ struct DictationSettingsView: View {
               SettingCaution(text: "With your own instructions, the result isn't checked against what you said.")
             }
           }
+        }
+      }
+    }
+  #endif
+
+  #if DEBUG
+    /// Which model rewrites: the dictation model itself when it can, or any
+    /// chat model that follows instructions about text.
+    @ViewBuilder private func rewriteModelRow(for model: Model) -> some View {
+      let picked = rewriters.first { $0.id == rewriteModelId }
+      VStack(alignment: .leading, spacing: 6) {
+        SettingRow(
+          title: "Rewrite with",
+          description: "Another model loads beside the dictation model, if memory allows. Else the one used least recently is unloaded."
+        ) {
+          Picker("", selection: $rewriteModelId) {
+            Text(DictationModel.rewrites(model) ? "The dictation model" : "None")
+              .tag(String?.none)
+            Divider()
+            ForEach(rewriters.filter { $0.id != model.id }, id: \.id) { rewriter in
+              Text(ModelIdParser.plainName(rewriter.id, showTags: false))
+                .tag(String?.some(rewriter.id))
+            }
+            if let rewriteModelId, picked == nil {
+              Text("\(ModelIdParser.plainName(rewriteModelId, showTags: true)) (not installed)")
+                .tag(String?.some(rewriteModelId))
+            }
+          }
+          .labelsHidden()
+          .fixedSize()
+          .onChange(of: rewriteModelId) { _, newValue in
+            UserSettings.dictationRewriteModelId = newValue
+          }
+        }
+
+        if rewriteModelId == nil, !DictationModel.rewrites(model) {
+          SettingCaution(text: "This dictation model can't rewrite: pick a model to rewrite with.")
+        }
+      }
+
+      if let picked, picked.id != model.id {
+        SettingRow(
+          title: "Load it when you start",
+          description: "Saves the wait for it at the end, but holds its memory from the start of each dictation."
+        ) {
+          Toggle("", isOn: $preloadsRewriter)
+            .labelsHidden()
+            .onChange(of: preloadsRewriter) { _, newValue in
+              UserSettings.dictationPreloadsRewriter = newValue
+            }
         }
       }
     }

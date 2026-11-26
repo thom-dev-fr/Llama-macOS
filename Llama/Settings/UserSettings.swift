@@ -58,6 +58,8 @@ enum UserSettings {
     static let dictationVocabulary = "dictationVocabulary"
     static let dictationRewrites = "dictationRewrites"
     static let dictationRewritePrompt = "dictationRewritePrompt"
+    static let dictationRewriteModelId = "dictationRewriteModelId"
+    static let dictationPreloadsRewriter = "dictationPreloadsRewriter"
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
@@ -254,7 +256,7 @@ enum UserSettings {
   }
 
   /// Whether dictation inserts a cleaned-up version of what was said, with a
-  /// model that can (`DictationModel.rewrites`). Off by default, and held back
+  /// model that can (`DictationModel.rewriter(for:)`). Off by default, and held back
   /// from release builds until it has been tried on more voices.
   static var dictationRewrites: Bool {
     get {
@@ -265,6 +267,22 @@ enum UserSettings {
       #endif
     }
     set { defaults.set(newValue, forKey: Keys.dictationRewrites) }
+  }
+
+  /// The model that rewrites, or `nil` for the dictation model itself when it
+  /// can (see `DictationModel.rewriter(for:)`).
+  static var dictationRewriteModelId: String? {
+    get { defaults.string(forKey: Keys.dictationRewriteModelId) }
+    set { defaults.set(newValue, forKey: Keys.dictationRewriteModelId) }
+  }
+
+  /// Whether a rewrite model other than the dictation model loads as soon as
+  /// recording starts, rather than once the Transcription is there. Off by
+  /// default: it holds the memory of a second model from the start, and may
+  /// unload one the user was chatting with.
+  static var dictationPreloadsRewriter: Bool {
+    get { defaults.bool(forKey: Keys.dictationPreloadsRewriter) }
+    set { defaults.set(newValue, forKey: Keys.dictationPreloadsRewriter) }
   }
 
   /// The user's own instructions for rewriting, or `nil` for the default

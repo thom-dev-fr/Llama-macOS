@@ -87,6 +87,27 @@ enum DictationModel {
     route(for: model) == .prompted
   }
 
+  /// Installed models that can rewrite a Transcription, whichever model made
+  /// it: rewriting works from the text. Chat models, but not those dictation
+  /// knows to only transcribe or not follow instructions about text (LFM3,
+  /// Qwen3-ASR, Granite Speech). Tried: Gemma 4 E2B after Qwen3-ASR removed
+  /// every hesitation and kept only the corrections; Qwen3.5 2B left some.
+  @MainActor static var rewriters: [Model] {
+    ModelManager.shared.downloadedModels.filter {
+      $0.kind == .chat && (route(for: $0) == nil || rewrites($0))
+    }
+  }
+
+  /// The model that rewrites what `model` transcribes: the one picked in
+  /// Settings, else `model` itself when it can. Nil when the pick isn't
+  /// installed any more.
+  @MainActor static func rewriter(for model: Model) -> Model? {
+    guard let id = UserSettings.dictationRewriteModelId else {
+      return rewrites(model) ? model : nil
+    }
+    return rewriters.first { $0.id == id }
+  }
+
   /// Installed models the user can pick for dictation, in the menu's order.
   @MainActor static var eligible: [Model] {
     ModelManager.shared.downloadedModels.filter { route(for: $0) != nil }
