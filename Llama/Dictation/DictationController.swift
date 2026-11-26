@@ -14,7 +14,7 @@ final class DictationController {
   static let shared = DictationController(
     server: .managed, recorder: AudioRecorder(),
     pickModel: { DictationModel.isEngineSupported ? DictationModel.selected : nil },
-    insertText: { TextInserter.shared.insert($0) })
+    inserter: .shared)
 
   enum State {
     case idle
@@ -53,7 +53,7 @@ final class DictationController {
   /// The model a new dictation is to use, nil when there's none to.
   private let pickModel: () -> Model?
   /// Puts the text where the user is typing.
-  private let insertText: (String) -> TextInserter.Outcome
+  private let inserter: TextInserter
   private(set) var state = State.idle
 
   private var hotkey: GlobalHotkey?
@@ -80,12 +80,12 @@ final class DictationController {
 
   init(
     server: DictationServer, recorder: AudioRecorder, pickModel: @escaping () -> Model?,
-    insertText: @escaping (String) -> TextInserter.Outcome
+    inserter: TextInserter
   ) {
     self.server = server
     self.recorder = recorder
     self.pickModel = pickModel
-    self.insertText = insertText
+    self.inserter = inserter
     recorder.onChunk = { [weak self] in self?.didRecord($0) }
     recorder.onFailure = { [weak self] in self?.recordingDidFail($0) }
   }
@@ -511,7 +511,7 @@ final class DictationController {
   }
 
   private func insert(_ text: String) {
-    let outcome = insertText(text)
+    let outcome = inserter.insert(text)
     // From the menu, a dictation may be under way: what it shows matters more.
     guard case .idle = state else { return }
     switch outcome {
@@ -532,6 +532,22 @@ final class DictationController {
             .init(title: "Paste automatically…") { [weak self] in self?.offerAccessibility(text) },
           ]),
         for: .seconds(12))
+    case .clipboardKept:
+      // Until answered: the text is only on the card, and in the menu.
+      hud.show(
+        .init(
+          symbol: .warning, title: "Not pasted",
+          help: "What you had copied was taking too long to save, so it's left as it was.",
+          text: text,
+          actions: [
+            .init(title: "Dismiss") { [weak self] in self?.hideHUD() },
+            .init(title: "Copy") { [weak self] in
+              self?.inserter.copy(text)
+              self?.hud.show(
+                .init(symbol: .success, title: "Copied", help: "Press ⌘V to paste it."),
+                for: .seconds(4))
+            },
+          ]))
     }
   }
 
