@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Llama
 
-/// Dictation only reaches the server Llama launched (point 1 of the review).
+/// Dictation only reaches the server Llama launched.
 @MainActor
 final class ManagedServerTests: XCTestCase {
   private let portInUse = LlamaServerError.portInUse(port: 19931, by: "nc")

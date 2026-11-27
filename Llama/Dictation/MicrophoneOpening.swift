@@ -28,7 +28,6 @@ struct MicrophoneOpening {
   private(set) var openedAt: TimeInterval?
   var isOpen: Bool { openedAt != nil }
   private var wasDown = false
-  /// How much has been heard so far, in seconds.
   private var heard: TimeInterval = 0
 
   /// Takes the levels (RMS, 0 to 1) of the next `duration` seconds of audio,

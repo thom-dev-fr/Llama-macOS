@@ -9,19 +9,12 @@ import Foundation
 /// not to. A family belongs here once it has been tried; those that haven't
 /// say so.
 enum DictationModel {
-  /// How the server turns a recording into text for a given model.
   enum Route: Equatable {
-    /// A model the server knows how to ask to transcribe. It hears the
-    /// recording through `/v1/realtime` as it's made when it can (see
-    /// `hearsWhileRecording`), and writes once that's complete; or all at once
-    /// through `POST /v1/audio/transcriptions`.
+    /// A model the server knows how to ask to transcribe.
     case batch
     /// `/v1/realtime`, while the user speaks -- a Live Model.
     case live
-    /// A chat model that listens, asked to transcribe. It hears the recording
-    /// through `/v1/realtime` as it's made when it can (see
-    /// `hearsWhileRecording`), and writes once that's complete; or all at once
-    /// through `POST /v1/chat/completions`.
+    /// A chat model that listens, asked to transcribe.
     case prompted
   }
 
@@ -37,7 +30,6 @@ enum DictationModel {
     return engine >= minEngine
   }
 
-  /// The route for `model`, or nil when it can't be used for dictation.
   static func route(for model: Model) -> Route? {
     switch model.scannedAudioProjector {
     // LFM3-Audio and LFM3-Omni. LFM3-Audio could also go live (its GGUF
@@ -119,12 +111,10 @@ enum DictationModel {
     return rewriters.first { $0.id == id }
   }
 
-  /// Installed models the user can pick for dictation, in the menu's order.
   @MainActor static var eligible: [Model] {
     ModelManager.shared.downloadedModels.filter { route(for: $0) != nil }
   }
 
-  /// The model picked in Settings, if it's still installed and eligible.
   @MainActor static var selected: Model? {
     guard let id = UserSettings.dictationModelId else { return nil }
     return eligible.first { $0.id == id }
@@ -137,7 +127,6 @@ enum DictationModel {
     "sv", "tr", "zh",
   ]
 
-  /// A language's English name.
   static func name(ofLanguage code: String) -> String? {
     Locale(identifier: "en").localizedString(forLanguageCode: code)
   }

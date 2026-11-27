@@ -2,8 +2,8 @@ import XCTest
 
 @testable import Llama
 
-/// Recordings are let go of once they're no use (point 8 of the review). The
-/// test keeps a hold of its own on the samples, and checks it's the only one.
+/// Recordings are let go of once they're no use. The test keeps a hold of its
+/// own on the samples, and checks it's the only one.
 @MainActor
 final class RecordingReleaseTests: XCTestCase {
   private let portInUse = LlamaServerError.portInUse(port: 19931, by: "nc")

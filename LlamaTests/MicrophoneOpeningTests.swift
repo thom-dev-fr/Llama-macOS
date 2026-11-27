@@ -3,8 +3,7 @@ import XCTest
 @testable import Llama
 
 /// What a Bluetooth microphone hands out before it opens never counts as
-/// speech, nor reaches a model; what's said as it opens does (point 3 of the
-/// review).
+/// speech, nor reaches a model; what's said as it opens does.
 @MainActor
 final class MicrophoneOpeningTests: XCTestCase {
   private static let residue = [Int16](repeating: 6_000, count: 1_600)  // 100 ms
@@ -133,7 +132,6 @@ final class MicrophoneOpeningTests: XCTestCase {
       "The speech, from its start")
   }
 
-  /// The samples of the WAV file in a multipart body.
   private static func samples(inWAVIn body: Data) -> [Int16] {
     // `Recording.wav`: 36 bytes from "RIFF" to "data", then the size.
     guard let riff = body.range(of: Data("RIFF".utf8)) else { return [] }

@@ -13,15 +13,12 @@ struct Recording {
 
   var duration: TimeInterval { Double(samples.count) / Double(Self.sampleRate) }
 
-  /// How long the user had to speak: not counting the wait for the microphone.
   var openDuration: TimeInterval {
     Double(samples.count - openedAt) / Double(Self.sampleRate)
   }
 
-  /// What the microphone heard: the recording from its opening.
   var afterOpening: Recording { Recording(samples: Array(samples[openedAt...])) }
 
-  /// The recording's level over time, cut into `count` values from 0 to 1.
   func meterLevels(count: Int) -> [Float] {
     let open = samples[openedAt...]
     guard count > 0, open.count >= count else { return [] }
@@ -89,8 +86,7 @@ struct Recording {
     return Recording(samples: Array(samples[start..<end]))
   }
 
-  /// The recording with silence around it, up to `duration`. Gemma returns
-  /// nothing for a word cut close.
+  /// Gemma returns nothing for a word cut close.
   func padded(to duration: TimeInterval) -> Recording {
     let missing = Int(duration * Double(Self.sampleRate)) - samples.count
     guard missing > 0 else { return self }
@@ -98,7 +94,6 @@ struct Recording {
     return Recording(samples: silence + samples + silence)
   }
 
-  /// RMS level of `samples`, from 0 to 1.
   static func rms(_ samples: ArraySlice<Int16>) -> Float {
     guard !samples.isEmpty else { return 0 }
     let sum = samples.reduce(Float(0)) { sum, sample in
@@ -113,7 +108,6 @@ struct Recording {
     samples.withUnsafeBufferPointer { Data(buffer: $0) }
   }
 
-  /// The recording as a WAV file.
   var wav: Data {
     let pcm = Self.bytes(samples)
     var data = Data()

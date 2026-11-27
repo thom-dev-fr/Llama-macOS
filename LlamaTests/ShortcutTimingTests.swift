@@ -2,8 +2,8 @@ import XCTest
 
 @testable import Llama
 
-/// A tap and a hold are told apart by the key's own times (point 2 of the
-/// review), however late the main thread handles them.
+/// A tap and a hold are told apart by the key's own times, however late the
+/// main thread handles them.
 @MainActor
 final class ShortcutTimingTests: XCTestCase {
   /// A microphone that takes 400 ms to open, blocking the main thread as it

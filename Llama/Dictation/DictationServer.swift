@@ -8,7 +8,6 @@ struct DictationServer {
   enum Status {
     case starting
     case up
-    /// Not running, and not about to: why.
     case down(Error)
   }
 
@@ -24,26 +23,19 @@ struct DictationServer {
     }
   }
 
-  /// A WebSocket, as `RealtimeTranscriber` uses one.
   struct Socket {
     var send: (String) async throws -> Void
-    /// The next text message.
     var receive: () async throws -> String
     var close: () -> Void
   }
 
   var status: () -> Status
-  /// Starts the server if it's neither running nor starting.
   var start: () -> Void
-  /// Has the router load a model, if it hasn't yet.
   var load: (_ modelId: String) -> Void
   var send: (URLRequest) async throws -> (Data, URLResponse)
   var open: (URL) -> Socket
-  /// How long a start may take before dictation gives up on it.
   var patience: Duration = .seconds(30)
 
-  /// Returns once the server is up, or throws why it won't be: what it failed
-  /// with, as soon as it does, or `Unavailable`.
   func waitUntilUp() async throws {
     let deadline = ContinuousClock.now + patience
     while true {
@@ -60,10 +52,8 @@ struct DictationServer {
     }
   }
 
-  /// Starts the server if need be, and has it load `modelId` once it's up,
-  /// ahead of the request that needs it. Only the model's name goes out, but
-  /// to nothing else either -- and a load asked before the server listens is
-  /// lost anyway.
+  /// Waits for the server even though only the model's name goes out: to
+  /// nothing else either -- and a load asked before it listens is lost anyway.
   func prepare(_ modelId: String) {
     start()
     Task {
@@ -72,20 +62,16 @@ struct DictationServer {
     }
   }
 
-  /// Sends `request` once the server is up.
   func data(for request: URLRequest) async throws -> (Data, URLResponse) {
     try await waitUntilUp()
     return try await send(request)
   }
 
-  /// Whether `error` says the server isn't there to ask, rather than what it
-  /// answered.
   static func isUnavailable(_ error: Error) -> Bool {
     error is Unavailable || error is LlamaServerError
   }
 
-  /// What `server` is to dictation. Running isn't enough: that only says
-  /// something answered on the port.
+  /// Running isn't enough: that only says something answered on the port.
   static func status(of server: LlamaServer) -> Status {
     switch server.state {
     case .running: server.isManagedServerRunning ? .up : .starting

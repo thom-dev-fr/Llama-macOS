@@ -4,8 +4,8 @@ import XCTest
 @testable import Llama
 
 /// Settings and the menu say when the dictation shortcut doesn't work, from
-/// whether it was registered (point 6 of the review). With combos nobody uses,
-/// held by the test where another app would hold them.
+/// whether it was registered. With combos nobody uses, held by the test where
+/// another app would hold them.
 @MainActor
 final class ShortcutCautionTests: XCTestCase {
   private let allModifiers = cmdKey | optionKey | controlKey | shiftKey

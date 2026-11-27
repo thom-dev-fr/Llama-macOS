@@ -4,8 +4,8 @@ import XCTest
 @testable import Llama
 
 /// Pasting puts back what the user had copied, however many dictations are
-/// pasted in a row (point 4 of the review). On a pasteboard of the test's own,
-/// never the user's clipboard, with ⌘V not pressed.
+/// pasted in a row. On a pasteboard of the test's own, never the user's
+/// clipboard, with ⌘V not pressed.
 @MainActor
 final class TextInserterTests: XCTestCase {
   private var pasteboard: NSPasteboard!

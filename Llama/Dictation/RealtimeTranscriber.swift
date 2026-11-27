@@ -5,14 +5,10 @@ import Foundation
 /// they're done with the others.
 @MainActor
 final class RealtimeTranscriber {
-  /// What the server is asked to do with the audio.
   enum Request: Equatable {
-    /// A Live Model writes as it hears, in the language it hears.
     case live
-    /// A chat model writes once the audio is complete, as `instruction` says.
     case prompted(instruction: String)
-    /// A model the server knows how to ask writes once the audio is complete,
-    /// in `language`, or the one it hears when nil.
+    /// With no `language`, the model writes in the one it hears.
     case transcription(language: String?)
   }
 
@@ -22,7 +18,6 @@ final class RealtimeTranscriber {
   private let onText: (String) -> Void
 
   private var socket: DictationServer.Socket?
-  /// Waits for the server, then opens the socket.
   private var connecting: Task<Void, Never>?
   private var receiving: Task<Void, Never>?
   private var sending: Task<Void, Never>?
@@ -32,15 +27,13 @@ final class RealtimeTranscriber {
   private let outbox: AsyncStream<String>
   private let enqueue: AsyncStream<String>.Continuation
 
-  /// Text of the items the server has completed, and of the one in progress.
   private var completed = ""
   private var current = ""
   private var isFinishing = false
-  /// How many tokens the model has written, and the most it may. The server
-  /// doesn't say when that's what ended the text.
+  /// Counted because the server doesn't say when `maxTokens` is what ended
+  /// the text.
   private var written = 0
   private var maxTokens: Int?
-  /// When the server was last heard from, or asked to finish.
   private var lastHeard = Date()
   /// How long the server may go without a word once the audio has ended. Not a
   /// limit on the whole wait: all of a long recording at once takes a slow Mac
@@ -49,7 +42,6 @@ final class RealtimeTranscriber {
   private var outcome: Result<String, Error>?
   private var waiter: CheckedContinuation<String, Error>?
 
-  /// The text so far.
   var text: String { completed + current }
 
   /// `onText` gets the whole text so far each time it grows.
@@ -81,9 +73,8 @@ final class RealtimeTranscriber {
     send(["type": "session.update", "session": update])
   }
 
-  /// Connects once the server is up, and fails if it won't be. The router
-  /// loads the model before the first event comes back; what's sent meanwhile
-  /// is transcribed then.
+  /// The router loads the model before the first event comes back; what's
+  /// sent meanwhile is transcribed then.
   func connect() {
     connecting = Task { [weak self, server] in
       do {

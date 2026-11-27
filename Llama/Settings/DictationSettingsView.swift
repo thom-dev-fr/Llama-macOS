@@ -142,8 +142,7 @@ struct DictationSettingsView: View {
     return "The model that turns your speech into text. Loads when you start dictating."
   }
 
-  /// Whether `id` would look identical to another choice without its tags --
-  /// the same rule the menu uses.
+  /// The same rule the menu uses.
   private func needsTags(_ id: String) -> Bool {
     let key = ModelIdParser.displayKey(id)
     return models.filter { ModelIdParser.displayKey($0.id) == key }.count > 1
@@ -151,7 +150,6 @@ struct DictationSettingsView: View {
 
   // MARK: - Language
 
-  /// Whether the model works out the language by itself, whatever is picked.
   private var detectsLanguage: Bool {
     selectedModel.map { DictationModel.route(for: $0) == .live } ?? false
   }
@@ -271,8 +269,6 @@ struct DictationSettingsView: View {
   #endif
 
   #if DEBUG
-    /// Which model rewrites: the dictation model itself when it can, or any
-    /// chat model that follows instructions about text.
     @ViewBuilder private func rewriteModelRow(for model: Model) -> some View {
       let picked = rewriters.first { $0.id == rewriteModelId }
       VStack(alignment: .leading, spacing: 6) {

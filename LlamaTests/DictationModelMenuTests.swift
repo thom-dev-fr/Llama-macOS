@@ -2,7 +2,6 @@ import XCTest
 
 @testable import Llama
 
-/// The Dictation Model's submenu in the menu.
 @MainActor
 final class DictationModelMenuTests: XCTestCase {
   private func items(_ models: [Model], selected: Model?) -> [NSMenuItem] {
