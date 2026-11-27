@@ -30,6 +30,9 @@ final class TextInserter {
     case pasted
     /// Pasted, but what the user had copied couldn't be saved and is gone.
     case pastedOverClipboard
+    /// Pasted, but the clipboard couldn't be read without macOS asking, so
+    /// whatever was on it is gone.
+    case pastedWithoutAccess
     /// Left on the clipboard, without the permission to paste.
     case copied
     /// Not pasted, and the clipboard left alone: what's on it couldn't be
@@ -46,6 +49,7 @@ final class TextInserter {
 
   private let pasteboard: NSPasteboard
   private let canPaste: () -> Bool
+  private let canRead: () -> Bool
   private let paste: () -> Void
 
   /// The clipboard's change count when it last held dictated text and nothing
@@ -55,10 +59,25 @@ final class TextInserter {
   /// put back: with the change count of the text.
   private var saved: (items: [NSPasteboardItem], changeCount: Int)?
 
-  init(pasteboard: NSPasteboard, canPaste: @escaping () -> Bool, paste: @escaping () -> Void) {
+  /// `canRead` is the pasteboard's own access behavior unless given.
+  init(
+    pasteboard: NSPasteboard, canPaste: @escaping () -> Bool, canRead: (() -> Bool)? = nil,
+    paste: @escaping () -> Void
+  ) {
     self.pasteboard = pasteboard
     self.canPaste = canPaste
+    self.canRead = canRead ?? { [pasteboard] in Self.mayRead(pasteboard) }
     self.paste = paste
+  }
+
+  /// Whether reading `pasteboard` won't make macOS ask. On the general one,
+  /// macOS 26 asks the first time an app reads it, and then every time unless
+  /// the user picks Always Allow in System Settings: an alert in the middle of
+  /// pasting, over the app the text is for. Other pasteboards are always
+  /// allowed. Before macOS 26, reading was only asked about in a preview.
+  nonisolated static func mayRead(_ pasteboard: NSPasteboard) -> Bool {
+    guard #available(macOS 26, *) else { return true }
+    return pasteboard.accessBehavior == .alwaysAllow
   }
 
   func insert(_ text: String) -> Outcome {
@@ -67,7 +86,9 @@ final class TextInserter {
     // Text pasted moments ago is still there, waiting for what the user had
     // copied to come back: that is what's to come back after this one too.
     let waiting = saved.flatMap { pasteboard.changeCount == $0.changeCount ? $0.items : nil }
-    let snapshot = canPaste ? waiting.map(Snapshot.saved) ?? takeSnapshot() : .unread
+    let mayRead = canRead()
+    let snapshot =
+      canPaste && mayRead ? waiting.map(Snapshot.saved) ?? takeSnapshot() : .unread
     if case .tooSlow = snapshot { return .clipboardKept }
     guard canPaste else {
       copy(text)
@@ -91,7 +112,8 @@ final class TextInserter {
     // nothing.
     guard case .saved(let saved) = snapshot else {
       ownChangeCount = changeCount
-      return isOwn ? .pasted : .pastedOverClipboard
+      if isOwn { return .pasted }
+      return mayRead ? .pastedOverClipboard : .pastedWithoutAccess
     }
     self.saved = (saved, changeCount)
     Task { [pasteboard] in
@@ -114,9 +136,8 @@ final class TextInserter {
   }
 
   /// A copy of everything on the pasteboard (the items themselves are invalid
-  /// once it changes), unless there's none to be had: since macOS 15.4 the
-  /// user can deny an app the pasteboard, and is asked the first time it reads
-  /// it.
+  /// once it changes), unless there's none to be had. Only taken when reading
+  /// makes macOS ask nothing (`mayRead`).
   ///
   /// Nor of what shouldn't be read: a password, as putting it back would keep
   /// the password manager from clearing it later; what was copied on another
