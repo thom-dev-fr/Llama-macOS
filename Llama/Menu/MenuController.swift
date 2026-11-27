@@ -819,13 +819,15 @@ final class MenuController: NSObject, NSMenuDelegate {
 
   // MARK: - Dictation Section
 
-  /// The choice of Dictation Model, and the last text dictated. Only once
-  /// dictation has been set up: most people who have a model for it don't
-  /// dictate.
+  /// The choice of Dictation Model, and the last text dictated. Until
+  /// dictation has been set up, a row that leads to its Settings in their
+  /// place: one row, as most people who have a model for it don't dictate.
   private func addDictationSection(to menu: NSMenu) {
-    let models = DictationModel.isEngineSupported ? DictationModel.eligible : []
-    if let shortcut = UserSettings.dictationShortcut, !models.isEmpty {
-      menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
+    let engineSupported = DictationModel.isEngineSupported
+    let models = engineSupported ? DictationModel.eligible : []
+    let shortcut = UserSettings.dictationShortcut
+    menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
+    if let shortcut, !models.isEmpty {
       menu.addItem(NSMenuItem.viewItem(with: DictationHeaderView(keys: shortcut.keyCaps)))
       if let caution = DictationController.shared.shortcutCaution {
         menu.addItem(
@@ -838,6 +840,14 @@ final class MenuController: NSObject, NSMenuDelegate {
         DictationModelRow.item(
           models: models, selectedId: DictationModel.selected?.id,
           openSettings: { [weak self] in self?.openSettings(tab: .dictation) }))
+    } else {
+      let subtitle = DictationSetupRow.subtitle(
+        engineSupported: engineSupported, hasShortcut: shortcut != nil, hasModel: !models.isEmpty)
+      menu.addItem(
+        NSMenuItem.viewItem(
+          with: DictationSetupRow(subtitle: subtitle) { [weak self] in
+            self?.openSettings(tab: .dictation)
+          }))
     }
     if let text = DictationController.shared.lastText {
       menu.addItem(
