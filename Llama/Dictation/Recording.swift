@@ -55,15 +55,9 @@ struct Recording {
   /// With `leniently`, the lower bound is all there is, for when the user says
   /// they did speak.
   func trimmedToSpeech(leniently: Bool = false) -> Recording? {
-    let frame = Self.sampleRate / 50  // 20 ms
-    let levels = stride(from: openedAt, to: samples.count - frame + 1, by: frame).map {
-      Self.rms(samples[$0..<($0 + frame)])
-    }
+    let levels = Self.frameLevels(samples[openedAt...])
     guard !levels.isEmpty else { return nil }
-
-    let room = levels.sorted()
-    let floor = room[room.count / 10]
-    let threshold = leniently ? 0.003 : min(max(floor * 3, 0.003), 0.02)
+    let threshold = Self.speechThreshold(levels, leniently: leniently)
 
     // Speech holds its level for a while; a key click or a bump on the desk is
     // a frame or two. Only runs of at least 80 ms count.
@@ -81,9 +75,68 @@ struct Recording {
 
     // Room on both sides for soft consonants, which fall under the threshold.
     let margin = 15  // 300 ms
-    let start = openedAt + max(first - margin, 0) * frame
-    let end = min(openedAt + (last + 1 + margin) * frame, samples.count)
+    let start = openedAt + max(first - margin, 0) * Self.frame
+    let end = min(openedAt + (last + 1 + margin) * Self.frame, samples.count)
     return Recording(samples: Array(samples[start..<end]))
+  }
+
+  /// Where a piece of the recording from `openedAt` should end, to be no
+  /// longer than `upper` samples and no shorter than `lower`: in the middle of
+  /// the longest pause between the two -- most likely the end of a sentence --
+  /// or at `upper` when the user didn't pause. An index into `samples`.
+  ///
+  /// Pieces cut so of 5 min of speech came out as whole as all of it at once
+  /// (Qwen3-ASR, Gemma 4 E2B): within a point of it, and in half the time. With
+  /// LFM3, which stops writing after a minute, 99% of the words instead of 9%.
+  func pieceEnd(from lower: Int, to upper: Int) -> Int {
+    let open = samples[openedAt..<min(openedAt + upper, samples.count)]
+    let levels = Self.frameLevels(open)
+    guard !levels.isEmpty else { return openedAt + upper }
+    let threshold = Self.speechThreshold(levels, leniently: false)
+
+    // A pause is what speech isn't, for at least 300 ms -- a breath between
+    // sentences is about that.
+    var best: (middle: Int, length: Int)?
+    var run = 0
+    // One past the end, so that a pause the piece ends in counts too.
+    for index in 0...levels.count {
+      if index < levels.count, levels[index] < threshold {
+        run += 1
+        continue
+      }
+      let middle = (index - run / 2) * Self.frame
+      if run >= 15, middle >= lower, run >= best?.length ?? 0 {
+        best = (middle, run)
+      }
+      run = 0
+    }
+    return openedAt + (best?.middle ?? upper)
+  }
+
+  /// The recording in two, cut at its longest pause in the middle half.
+  var halves: (Recording, Recording) {
+    let open = afterOpening
+    let end = open.pieceEnd(from: open.samples.count / 4, to: open.samples.count * 3 / 4)
+    return (
+      Recording(samples: Array(open.samples[..<end])),
+      Recording(samples: Array(open.samples[end...]))
+    )
+  }
+
+  private static let frame = sampleRate / 50  // 20 ms
+
+  private static func frameLevels(_ samples: ArraySlice<Int16>) -> [Float] {
+    stride(from: samples.startIndex, to: samples.endIndex - frame + 1, by: frame).map {
+      rms(samples[$0..<($0 + frame)])
+    }
+  }
+
+  /// The level speech is above, from the recording's noise floor: see
+  /// `trimmedToSpeech`.
+  private static func speechThreshold(_ levels: [Float], leniently: Bool) -> Float {
+    let room = levels.sorted()
+    let floor = room[room.count / 10]
+    return leniently ? 0.003 : min(max(floor * 3, 0.003), 0.02)
   }
 
   /// Gemma returns nothing for a word cut close.

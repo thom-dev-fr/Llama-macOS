@@ -17,6 +17,7 @@ final class FakeServer {
   private(set) var sockets: [FakeSocket] = []
   /// The answer to each request: a JSON body, status 200.
   var answer: (URLRequest) -> Any = { _ in ["text": "bonjour"] }
+  var statusCode: (URLRequest) -> Int = { _ in 200 }
   var beforeAnswering: (URLRequest) async -> Void = { _ in }
   var makeSocket: (URL) -> FakeSocket = { FakeSocket(url: $0) }
 
@@ -33,7 +34,7 @@ final class FakeServer {
         await beforeAnswering(request)
         let body = try JSONSerialization.data(withJSONObject: answer(request))
         let response = HTTPURLResponse(
-          url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+          url: request.url!, statusCode: statusCode(request), httpVersion: nil, headerFields: nil)!
         return (body, response)
       },
       open: { [weak self] url in

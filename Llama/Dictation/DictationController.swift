@@ -28,10 +28,6 @@ final class DictationController {
   /// How long to go on recording past the end: the user lets go on their last
   /// syllable, and audio arrives in buffers (see `AudioRecorder.stop`).
   private static let tail: Duration = .milliseconds(200)
-  /// The longest recording. What a model can take depends on its context --
-  /// 4k tokens by default, about two and a half minutes for the hungriest --
-  /// and the wait for the text grows with it.
-  static let maxDuration: TimeInterval = 120
   private static let countdown: TimeInterval = 10
   /// The shortest speech a model that writes once it's done is trusted with as
   /// it's recorded. The silence around it can't be cut then, and Gemma writes
@@ -57,11 +53,27 @@ final class DictationController {
   /// When the shortcut last went down, in seconds since boot.
   private var pressedAt: TimeInterval = 0
   private var startedAt = Date.distantPast
+  /// How long this recording may go on: what the Live Model it began with can
+  /// take (`DictationModel.recordingLimit(for:)`). No end with the others.
+  private var limit: TimeInterval = 0
+  /// How long a piece of this dictation is at most, once it's too long for
+  /// the model in one request: it goes in pieces, cut where the user pauses
+  /// and transcribed one after the other while they go on speaking. Nil with
+  /// a Live Model.
+  private var pieceLength: TimeInterval?
+  private var isInPieces = false
+  /// The text of the pieces transcribed so far, in order.
+  private var piecesText: [String] = []
+  /// Pieces still to transcribe. After a failure, kept for a retry with the
+  /// one that failed, first.
+  private var waitingPieces: [Recording] = []
+  private var pieceTask: Task<Void, Never>?
+  private var pieceFailure: Error?
   private var limitTimer: Timer?
   private var transcription: Task<Void, Never>?
   /// The recording being transcribed. Kept for a retry until its text is
-  /// there, then let go: it's what a dictation holds the most of -- 2 million
-  /// samples for the longest -- and a Rewrite can take seconds more.
+  /// there, then let go: it's what a dictation holds the most of -- millions
+  /// of samples for a long one -- and a Rewrite can take seconds more.
   private var pending: Recording?
   private var session: RealtimeTranscriber?
   private var accessWait: Task<Void, Never>?
@@ -201,8 +213,11 @@ final class DictationController {
     }
     state = .recording(model, handsFree: false)
     startedAt = Date()
+    pieceLength = DictationModel.pieceLength(for: model)
+    limit = pieceLength == nil ? DictationModel.recordingLimit(for: model).duration : .infinity
+    resetPieces()
     registerEscape()
-    hud.showListening(isCancelable: canCancel, modelName: Self.name(of: model))
+    hud.showListening(isCancelable: canCancel, modelName: Self.name(of: model), limit: limit)
     let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.checkLimit() }
     }
@@ -271,7 +286,12 @@ final class DictationController {
       hud.model.inputName = recorder.inputName
       hud.model.isMicrophoneSlow = true
     }
-    let left = Self.maxDuration - elapsed
+    if let pieceLength, recorder.isLive {
+      while recorder.recording.openDuration >= pieceLength {
+        cutPiece(of: pieceLength, model: model)
+      }
+    }
+    let left = limit - elapsed
     if left <= 0 {
       finish(with: model)
     } else if left <= Self.countdown {
@@ -281,6 +301,12 @@ final class DictationController {
 
   private func recordingDidFail(_ error: Error) {
     guard case .recording(let model, _) = state else { return }
+    // Pieces are under way: what was said is transcribed, as if the user had
+    // stopped.
+    if isInPieces {
+      finish(with: model)
+      return
+    }
     endRecording()
     session?.cancel()
     session = nil
@@ -312,6 +338,7 @@ final class DictationController {
     pending = nil
     session?.cancel()
     session = nil
+    resetPieces()
     _ = recorder.stop()
     finishDictation()
     hideHUD()
@@ -385,7 +412,13 @@ final class DictationController {
   /// Nil when there's nothing to go on with, the failure already shown. The
   /// recording is only held here, so it's let go before a Rewrite.
   private func transcription(with model: Model, isRetry: Bool) async -> String? {
-    guard let recording = pending else { return nil }
+    // The pieces cut while recording go first.
+    await drainPieces()
+    guard !Task.isCancelled, let recording = pending else { return nil }
+    if let pieceLength, recording.openDuration > pieceLength { isInPieces = true }
+    if isInPieces {
+      return await textInPieces(of: pieces(of: recording), with: model, isRetry: isRetry)
+    }
     let session = session
     self.session = nil
     // The level can be wrong about speech: a retry is the user saying there is
@@ -404,6 +437,12 @@ final class DictationController {
       return Task.isCancelled ? nil : text
     } catch {
       guard !Task.isCancelled else { return nil }
+      if pieceLength != nil, Transcriber.ServerError.isTooLong(error) {
+        logger.info("Too long for the model in one request, sending it in two")
+        isInPieces = true
+        let (first, second) = speech.halves
+        return await textInPieces(of: [first, second], with: model, isRetry: isRetry)
+      }
       logger.error("Transcription failed: \(error.localizedDescription, privacy: .public)")
       pending = nil
       fail(Self.message(for: error), recording: recording, model: model)
@@ -468,6 +507,130 @@ final class DictationController {
     } onCancel: {
       Task { @MainActor in session.cancel() }
     }
+  }
+
+  // MARK: - Pieces
+
+  private func cutPiece(of length: TimeInterval, model: Model) {
+    let samples = Int(length * Double(Recording.sampleRate))
+    let piece = recorder.takePiece(
+      upTo: recorder.recording.pieceEnd(from: samples / 2, to: samples))
+    if !isInPieces {
+      isInPieces = true
+      // It heard the start, but all of it would be too much for one request.
+      session?.cancel()
+      session = nil
+      hud.model.liveText = ""
+    }
+    waitingPieces.append(piece)
+    sendNextPiece(with: model)
+  }
+
+  /// One at a time: the server's context is shared by all the requests to a
+  /// model, so two at once could each find too little of it.
+  private func sendNextPiece(with model: Model, isRetry: Bool = false) {
+    guard pieceTask == nil, pieceFailure == nil, !waitingPieces.isEmpty else { return }
+    let piece = waitingPieces.removeFirst()
+    pieceTask = Task { [weak self] in
+      guard let self else { return }
+      let outcome: Result<String, Error>
+      do {
+        outcome = .success(try await self.text(ofPiece: piece, with: model, isRetry: isRetry))
+      } catch {
+        outcome = .failure(error)
+      }
+      // `cancel()` has let go of the pieces already.
+      guard !Task.isCancelled else { return }
+      switch outcome {
+      case .success(let text):
+        if !text.isEmpty { piecesText.append(text) }
+        hud.model.liveText = piecesText.joined(separator: " ")
+      case .failure(let error):
+        logger.error(
+          "A piece couldn't be transcribed: \(error.localizedDescription, privacy: .public)")
+        pieceFailure = error
+        waitingPieces.insert(piece, at: 0)
+      }
+      pieceTask = nil
+      sendNextPiece(with: model, isRetry: isRetry)
+    }
+  }
+
+  private func drainPieces() async {
+    while let task = pieceTask, !Task.isCancelled { await task.value }
+  }
+
+  /// The text of one piece, "" when there's no speech in it. Split in two and
+  /// tried again when it's more than the model can take after all -- less
+  /// context than it's set to, or the model lost track -- down to an eighth.
+  private func text(
+    ofPiece piece: Recording, with model: Model, isRetry: Bool, splits: Int = 3
+  ) async throws -> String {
+    guard let speech = piece.trimmedToSpeech(leniently: isRetry) else { return "" }
+    do {
+      let text = try await text(of: speech, with: model, session: nil)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if DictationModel.takesVocabulary(model),
+        Transcriber.isVocabularyEcho(text, vocabulary: UserSettings.dictationVocabulary)
+      {
+        return ""
+      }
+      return text
+    } catch let error where splits > 0 && Transcriber.ServerError.isTooLong(error) {
+      try Task.checkCancellation()
+      logger.info("A piece was too long for the model, sending it in two")
+      let (first, second) = speech.halves
+      let texts = [
+        try await text(ofPiece: first, with: model, isRetry: isRetry, splits: splits - 1),
+        try await text(ofPiece: second, with: model, isRetry: isRetry, splits: splits - 1),
+      ]
+      return texts.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+  }
+
+  /// What's left of a dictation in pieces, once the user is done -- or all of
+  /// it again, for a retry: the text of every piece, or nil once a failure is
+  /// shown. What's still to transcribe is kept for a retry then, and what
+  /// was transcribed goes to the menu, so that nothing said is lost.
+  private func textInPieces(
+    of pieces: [Recording], with model: Model, isRetry: Bool
+  ) async -> String? {
+    session?.cancel()
+    session = nil
+    pending = nil
+    waitingPieces += pieces
+    sendNextPiece(with: model, isRetry: isRetry)
+    await drainPieces()
+    guard !Task.isCancelled else { return nil }
+    let text = piecesText.joined(separator: " ")
+    guard let error = pieceFailure else { return text }
+    if !text.isEmpty { lastText = text }
+    let rest = Recording(samples: waitingPieces.flatMap(\.samples))
+    waitingPieces = []
+    fail(Self.message(for: error), recording: rest, model: model)
+    return nil
+  }
+
+  private func pieces(of recording: Recording) -> [Recording] {
+    var rest = recording.afterOpening
+    guard let pieceLength else { return [rest] }
+    let length = Int(pieceLength * Double(Recording.sampleRate))
+    var pieces: [Recording] = []
+    while rest.samples.count > length {
+      let end = rest.pieceEnd(from: length / 2, to: length)
+      pieces.append(Recording(samples: Array(rest.samples[..<end])))
+      rest = Recording(samples: Array(rest.samples[end...]))
+    }
+    return pieces + [rest]
+  }
+
+  private func resetPieces() {
+    pieceTask?.cancel()
+    pieceTask = nil
+    isInPieces = false
+    piecesText = []
+    waitingPieces = []
+    pieceFailure = nil
   }
 
   private func reportNothingHeard(in recording: Recording, model: Model, isRetry: Bool) {
@@ -579,6 +742,7 @@ final class DictationController {
     guard case .failed(let recording, let model) = state else { return }
     // Out of the state, so the attempt is what holds it.
     pending = recording
+    pieceFailure = nil
     state = .transcribing(model)
     registerEscape()
     hud.model.step = Self.loadingStep(for: model)

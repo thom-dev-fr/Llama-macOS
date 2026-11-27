@@ -6,9 +6,17 @@ import Foundation
 enum Transcriber {
   struct ServerError: LocalizedError {
     let message: String
+    /// Whether the recording was more than the model could take: in two, it
+    /// may not be.
+    var isTooLong = false
     var errorDescription: String? { message }
 
-    static let lostTrack = ServerError(message: "The model lost track of what was said")
+    static let lostTrack = ServerError(
+      message: "The model lost track of what was said", isTooLong: true)
+
+    static func isTooLong(_ error: Error) -> Bool {
+      (error as? ServerError)?.isTooLong == true
+    }
   }
 
   /// `language` is an ISO 639-1 code, or nil to let the model detect it. The
@@ -48,9 +56,7 @@ enum Transcriber {
     request.setValue(
       "multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
     request.httpBody = body
-    // The router loads the model before answering, which takes a while when it
-    // was never read from disk since boot.
-    request.timeoutInterval = 180
+    request.timeoutInterval = timeout(for: recording)
 
     let data = try await send(request, to: server)
     guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
@@ -81,7 +87,8 @@ enum Transcriber {
           ],
         ]
       ],
-      modelId: modelId, maxTokens: maxTokens(for: recording), server: server)
+      modelId: modelId, maxTokens: maxTokens(for: recording), timeout: timeout(for: recording),
+      server: server)
   }
 
   /// The wording is Google's for Gemma 4 (from its model card), plus the line on
@@ -125,16 +132,28 @@ enum Transcriber {
   /// than was said is repeating itself (LFM3 can, on speech that does), and
   /// would go on until its context is full.
   static func maxTokens(for recording: Recording) -> Int {
-    64 + Int(recording.duration * 10)
+    writingAllowance + Int(recording.duration * writingPerSecond)
+  }
+
+  static let writingAllowance = 64
+  static let writingPerSecond: Double = 10
+
+  /// How long the server may take to answer: the router loads the model
+  /// first, which takes a while when it was never read from disk since boot,
+  /// and nothing comes back before the whole text. A second more for each of
+  /// the recording, ten times what an M1 Pro takes.
+  static func timeout(for recording: Recording) -> TimeInterval {
+    180 + recording.duration
   }
 
   @MainActor static func chat(
-    _ messages: [[String: Any]], modelId: String, maxTokens: Int, server: DictationServer
+    _ messages: [[String: Any]], modelId: String, maxTokens: Int, timeout: TimeInterval = 180,
+    server: DictationServer
   ) async throws -> String {
     var request = URLRequest(url: try url(path: "/v1/chat/completions"))
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.timeoutInterval = 180
+    request.timeoutInterval = timeout
     request.httpBody = try JSONSerialization.data(withJSONObject: [
       "model": modelId,
       "messages": messages,
@@ -174,8 +193,10 @@ enum Transcriber {
   ) async throws -> Data {
     let (data, response) = try await server.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-      let message = try? JSONDecoder().decode(ErrorResponse.self, from: data).error.message
-      throw ServerError(message: message ?? "The server couldn't transcribe the recording")
+      let error = try? JSONDecoder().decode(ErrorResponse.self, from: data).error
+      throw ServerError(
+        message: error?.message ?? "The server couldn't transcribe the recording",
+        isTooLong: error?.type == "exceed_context_size_error")
     }
     return data
   }
@@ -196,7 +217,10 @@ enum Transcriber {
   }
 
   private struct ErrorResponse: Decodable {
-    struct Body: Decodable { let message: String }
+    struct Body: Decodable {
+      let message: String
+      let type: String?
+    }
     let error: Body
   }
 }

@@ -204,4 +204,14 @@ extension Model {
 
     return .k4
   }
+
+  /// The context llama-server gives a request to this model: its tier, or the
+  /// `ctx-size` pinned in models.user.ini -- no more than the model was
+  /// trained on, where the server caps it.
+  var servedContext: Int {
+    let configured =
+      UserModelOverrides.overriddenCtxSize(for: id).flatMap { Int($0) }
+      ?? effectiveCtxTier?.rawValue ?? ContextTier.k4.rawValue
+    return min(configured, ctxWindow)
+  }
 }

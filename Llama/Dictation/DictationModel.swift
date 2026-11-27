@@ -70,6 +70,87 @@ enum DictationModel {
     }
   }
 
+  /// The longest a recording for `model` can be, and what sets it.
+  struct RecordingLimit: Equatable {
+    let duration: TimeInterval
+    /// Whether it's all the model's context holds, rather than the longest
+    /// it's known to transcribe whole: a larger context makes room for more.
+    let isSetByContext: Bool
+  }
+
+  @MainActor static func recordingLimit(for model: Model) -> RecordingLimit {
+    recordingLimit(
+      for: model, context: model.servedContext,
+      vocabulary: takesVocabulary(model) ? UserSettings.dictationVocabulary : [])
+  }
+
+  /// How long the pieces of a dictation sent to `model` are at most: a
+  /// longer one goes in pieces, cut where the user pauses. Nil for a Live
+  /// Model, which hears the recording as one: it's held to its limit.
+  @MainActor static func pieceLength(for model: Model) -> TimeInterval? {
+    guard route(for: model) != .live else { return nil }
+    // Short of the limit: llama.cpp can give a model less context than it's
+    // set to, to fit it in memory.
+    return max(recordingLimit(for: model).duration * 0.8, 1)
+  }
+
+  /// What fits in `context` tokens: the instruction, the audio, and all that
+  /// the model may write of it (`Transcriber.maxTokens(for:)`) -- past that,
+  /// the server refuses the request or stops the text short. A Live Model
+  /// writes into the audio's own rows. And no longer than `model` is known to
+  /// transcribe whole, whatever its context.
+  static func recordingLimit(
+    for model: Model, context: Int, vocabulary: [String]
+  ) -> RecordingLimit {
+    // The instruction, or a Live Model's rows before the audio, and the
+    // vocabulary in it -- about two bytes a token, for names.
+    var tokens = 256 + vocabulary.joined(separator: ", ").utf8.count / 2
+    var perSecond = audioTokensPerSecond(model)
+    if route(for: model) != .live {
+      tokens += Transcriber.writingAllowance
+      perSecond += Transcriber.writingPerSecond
+    }
+    let fits = max((Double(context - tokens) / perSecond).rounded(.down), 1)
+    if let longest = longestTranscribed(model), longest < fits {
+      return RecordingLimit(duration: longest, isSetByContext: false)
+    }
+    return RecordingLimit(duration: fits, isSetByContext: true)
+  }
+
+  /// The tokens a second of audio takes in `model`'s context, from the
+  /// `usage` the server gave for clips of 5 s to 10 min. A family not tried
+  /// gets the most of those: too short a limit rather than a request refused.
+  static func audioTokensPerSecond(_ model: Model) -> Double {
+    switch model.scannedAudioProjector {
+    case "gemma4a": 25
+    case "qwen3a": 13
+    // Voxtral Realtime writes into the audio's rows, so this covers the text.
+    case "lfm3a", "voxtral_rt": 12.5
+    case "granite_speech": 10
+    default: 25
+    }
+  }
+
+  /// The longest recording `model` was seen to transcribe whole, with room in
+  /// its context to spare (synthetic French voice, three words a second).
+  /// Past it some of the speech is left out of the text, with nothing to say
+  /// so. Nil for the families not tried.
+  static func longestTranscribed(_ model: Model) -> TimeInterval? {
+    switch model.scannedAudioProjector {
+    // Stops writing after about a minute of speech: 180 words of 235 at
+    // 75 s, 225 of 470 at 150 s.
+    case "lfm3a": 60
+    // At 10 min, a third of the words went missing.
+    case "gemma4a": 480
+    // Whole at 10 min, the longest tried.
+    case "qwen3a": 600
+    case "voxtral_rt": 300
+    // Trained on 4k tokens: its context ends soon after.
+    case "granite_speech": 180
+    default: nil
+    }
+  }
+
   /// Whether `model` can be given a vocabulary: those that spell more of its
   /// words right with it, and don't write it out over speech. LFM3 takes one,
   /// but writes it out at the start of the text. Over silence, all those tried
