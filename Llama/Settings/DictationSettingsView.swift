@@ -1,87 +1,45 @@
 import SwiftUI
 
 /// The Dictation tab -- speaking instead of typing, in any app.
+///
+/// Each row is a view of its own, holding its own setting: typing in one
+/// doesn't redraw the others.
 struct DictationSettingsView: View {
-  @State private var shortcut = UserSettings.dictationShortcut
-  @State private var shortcutCaution = DictationController.shared.shortcutCaution
   @State private var modelId = UserSettings.dictationModelId
-  @State private var language = UserSettings.dictationLanguage
-  @State private var vocabulary = UserSettings.dictationVocabulary.joined(separator: ", ")
-  @State private var rewrites = UserSettings.dictationRewrites
-  @State private var rewritePrompt =
-    UserSettings.dictationRewritePrompt ?? Rewriter.defaultInstructions
-  @State private var rewriteModelId = UserSettings.dictationRewriteModelId
-  @State private var preloadsRewriter = UserSettings.dictationPreloadsRewriter
-  @State private var rewriters = DictationModel.rewriters
-  @State private var models = DictationModel.eligible
+  @State private var models = DictationChoice.dictation(DictationModel.eligible)
+  @State private var rewriters = DictationChoice.rewriters(DictationModel.rewriters)
   @State private var isEngineSupported = DictationModel.isEngineSupported
-  @State private var canRecord = DictationPermissions.canRecord
-  @State private var canInsert = DictationPermissions.canInsert
-
-  private var selectedModel: Model? { models.first { $0.id == modelId } }
 
   var body: some View {
+    let selected = models.first { $0.id == modelId }
     Form {
       Section {
-        VStack(alignment: .leading, spacing: 6) {
-          SettingRow(
-            title: "Shortcut",
-            description: "Hold it while you speak, or tap it to start and again to stop. Esc cancels."
-          ) {
-            HStack(spacing: 6) {
-              // Resetting means clearing: no shortcut is the default.
-              if shortcut != nil {
-                RestoreDefaultButton { save(shortcut: nil) }
-              }
-              ShortcutRecorder(
-                combo: Binding(get: { shortcut }, set: { save(shortcut: $0) }))
-            }
-          }
-
-          if let caution = shortcutCaution {
-            SettingCaution(text: caution)
-          }
-        }
+        ShortcutSettingRow()
       }
 
       Section {
-        modelRow
-        if !models.isEmpty { languageRow }
-        if let selectedModel, DictationModel.takesVocabulary(selectedModel) { vocabularyRow }
+        ModelSettingRow(models: models, modelId: $modelId, isEngineSupported: isEngineSupported)
+        if !models.isEmpty { LanguageSettingRow(detectsLanguage: selected?.detectsLanguage ?? false) }
+        if selected?.takesVocabulary == true { VocabularySettingRow() }
       }
 
       #if DEBUG
-        if let selectedModel { rewriteSection(for: selectedModel) }
+        if let selected {
+          RewriteSettingsSection(model: selected, rewriters: rewriters)
+        }
       #endif
 
-      Section {
-        permissionRow(
-          title: "Microphone",
-          description: "Records your voice while you dictate, and only then. Nothing is saved to disk.",
-          isGranted: canRecord,
-          grant: DictationPermissions.requestMicrophone
-        )
-        permissionRow(
-          title: "Accessibility",
-          description: "Pastes the text where you're typing. Without it, the text is copied for you to paste.",
-          isGranted: canInsert,
-          grant: DictationPermissions.requestAccessibility
-        )
-      }
+      PermissionsSettingsSection()
     }
     .formStyle(.grouped)
+    .onChange(of: modelId) { _, newValue in
+      UserSettings.dictationModelId = newValue
+    }
     // Installs and deletes happen while this tab is open (the menu stays
     // usable), and both change what can be picked.
     .onReceive(NotificationCenter.default.publisher(for: .LBModelDownloadedListDidChange)) { _ in
-      models = DictationModel.eligible
-      rewriters = DictationModel.rewriters
-    }
-    // Whether the shortcut works is only known once it's registered: right
-    // after it's picked, or later, when Quick prompt lets go of it.
-    .onReceive(
-      NotificationCenter.default.publisher(for: .LBDictationShortcutRegistrationDidChange)
-    ) { _ in
-      shortcutCaution = DictationController.shared.shortcutCaution
+      models = DictationChoice.dictation(DictationModel.eligible)
+      rewriters = DictationChoice.rewriters(DictationModel.rewriters)
     }
     .onReceive(NotificationCenter.default.publisher(for: .LBDictationModelDidChange)) { _ in
       modelId = UserSettings.dictationModelId
@@ -89,42 +47,105 @@ struct DictationSettingsView: View {
     .onReceive(NotificationCenter.default.publisher(for: .LBServerStateDidChange)) { _ in
       isEngineSupported = DictationModel.isEngineSupported
     }
-    // Permissions are granted in System Settings, with this window in the
-    // background. Nothing announces the change, so look while it's on screen.
-    .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-      canRecord = DictationPermissions.canRecord
-      canInsert = DictationPermissions.canInsert
+  }
+}
+
+/// A model as the tab offers it: what's read from it worked out once, when the
+/// installed models change, rather than each time a row is drawn.
+struct DictationChoice: Identifiable, Equatable {
+  let id: String
+  let name: String
+  var detectsLanguage = false
+  var takesVocabulary = false
+  var rewrites = false
+
+  /// Named as the menu names them: with their tags where two share a name.
+  static func dictation(_ models: [Model]) -> [DictationChoice] {
+    let counts = Dictionary(models.map { (ModelIdParser.displayKey($0.id), 1) }, uniquingKeysWith: +)
+    return models.map { model in
+      DictationChoice(
+        id: model.id,
+        name: ModelIdParser.plainName(
+          model.id, showTags: counts[ModelIdParser.displayKey(model.id), default: 0] > 1),
+        detectsLanguage: DictationModel.route(for: model) == .live,
+        takesVocabulary: DictationModel.takesVocabulary(model),
+        rewrites: DictationModel.rewrites(model))
     }
   }
 
-  // MARK: - Model
+  static func rewriters(_ models: [Model]) -> [DictationChoice] {
+    models.map { DictationChoice(id: $0.id, name: ModelIdParser.plainName($0.id, showTags: false)) }
+  }
+}
 
-  @ViewBuilder private var modelRow: some View {
+// MARK: - Shortcut
+
+private struct ShortcutSettingRow: View {
+  @State private var shortcut = UserSettings.dictationShortcut
+  @State private var caution = DictationController.shared.shortcutCaution
+
+  var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      SettingRow(title: "Model", description: modelDescription) {
+      SettingRow(
+        title: "Shortcut",
+        description: "Hold it while you speak, or tap it to start and again to stop. Esc cancels."
+      ) {
+        HStack(spacing: 6) {
+          // Resetting means clearing: no shortcut is the default.
+          if shortcut != nil {
+            RestoreDefaultButton { shortcut = nil }
+          }
+          ShortcutRecorder(combo: $shortcut)
+        }
+      }
+
+      if let caution {
+        SettingCaution(text: caution)
+      }
+    }
+    .onChange(of: shortcut) { _, newValue in
+      // The setter makes the controller re-register the hotkey immediately.
+      UserSettings.dictationShortcut = newValue
+    }
+    // Whether the shortcut works is only known once it's registered: right
+    // after it's picked, or later, when Quick prompt lets go of it.
+    .onReceive(
+      NotificationCenter.default.publisher(for: .LBDictationShortcutRegistrationDidChange)
+    ) { _ in
+      caution = DictationController.shared.shortcutCaution
+    }
+  }
+}
+
+// MARK: - Model
+
+private struct ModelSettingRow: View {
+  let models: [DictationChoice]
+  @Binding var modelId: String?
+  let isEngineSupported: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      SettingRow(title: "Model", description: description) {
         if models.isEmpty {
           Button("Browse models") {
             NSWorkspace.shared.open(Catalog.browseURL)
           }
         } else {
-          Picker("", selection: $modelId) {
+          Picker("Model", selection: $modelId) {
             Text("None").tag(String?.none)
-            ForEach(models, id: \.id) { model in
-              Text(ModelIdParser.plainName(model.id, showTags: needsTags(model.id)))
-                .tag(String?.some(model.id))
+            ForEach(models) { model in
+              Text(model.name).tag(String?.some(model.id))
             }
             // Keeps a pick that isn't installed as an entry of its own: without
             // it the picker would be blank, which reads as unset.
-            if let modelId, selectedModel == nil {
+            if let modelId, !models.contains(where: { $0.id == modelId }) {
               Text("\(ModelIdParser.plainName(modelId, showTags: true)) (not installed)")
                 .tag(String?.some(modelId))
             }
           }
           .labelsHidden()
           .fixedSize()
-          .onChange(of: modelId) { _, newValue in
-            UserSettings.dictationModelId = newValue
-          }
         }
       }
 
@@ -135,38 +156,47 @@ struct DictationSettingsView: View {
     }
   }
 
-  private var modelDescription: String {
+  private var description: String {
     if models.isEmpty {
       return "None of the installed models can be used for dictation. Models that can include LFM3 Audio, Gemma 4 E2B and Voxtral Realtime."
     }
     return "The model that turns your speech into text. Loads when you start dictating."
   }
+}
 
-  /// The same rule the menu uses.
-  private func needsTags(_ id: String) -> Bool {
-    let key = ModelIdParser.displayKey(id)
-    return models.filter { ModelIdParser.displayKey($0.id) == key }.count > 1
-  }
+// MARK: - Language
 
-  // MARK: - Language
+private struct LanguageSettingRow: View {
+  let detectsLanguage: Bool
+  @State private var language = UserSettings.dictationLanguage
 
-  private var detectsLanguage: Bool {
-    selectedModel.map { DictationModel.route(for: $0) == .live } ?? false
-  }
+  /// In English, like the rest of the app, and the Mac's own language first:
+  /// it's the likeliest pick. Worked out once -- the names take a `Locale`
+  /// each.
+  private static let choices: [(code: String, name: String)] = {
+    let named = DictationModel.languages
+      .map { (code: $0, name: DictationModel.name(ofLanguage: $0) ?? $0) }
+      .sorted { $0.name < $1.name }
+    guard
+      let own = Locale.preferredLanguages.first
+        .flatMap({ Locale(identifier: $0).language.languageCode?.identifier }),
+      let first = named.first(where: { $0.code == own })
+    else { return named }
+    return [first] + named.filter { $0.code != own }
+  }()
 
-  private var languageRow: some View {
+  var body: some View {
     SettingRow(
       title: "Language",
       description: detectsLanguage
         ? "This model detects the language itself."
         : "Picking one helps with short phrases, where there's little to detect it from."
     ) {
-      Picker("", selection: $language) {
+      Picker("Language", selection: $language) {
         Text("Automatic").tag(String?.none)
         Divider()
-        // The Mac's own language first: it's the likeliest pick.
-        ForEach(languageChoices, id: \.self) { code in
-          Text(Self.name(ofLanguage: code)).tag(String?.some(code))
+        ForEach(Self.choices, id: \.code) { choice in
+          Text(choice.name).tag(String?.some(choice.code))
         }
       }
       .labelsHidden()
@@ -177,36 +207,23 @@ struct DictationSettingsView: View {
       }
     }
   }
+}
 
-  private var languageChoices: [String] {
-    let sorted = DictationModel.languages.sorted {
-      Self.name(ofLanguage: $0) < Self.name(ofLanguage: $1)
-    }
-    guard
-      let own = Locale.preferredLanguages.first
-        .flatMap({ Locale(identifier: $0).language.languageCode?.identifier }),
-      sorted.contains(own)
-    else { return sorted }
-    return [own] + sorted.filter { $0 != own }
-  }
+// MARK: - Vocabulary
 
-  /// In English, like the rest of the app.
-  private static func name(ofLanguage code: String) -> String {
-    DictationModel.name(ofLanguage: code) ?? code
-  }
+/// Shown only for a model that takes one, unlike the language: that one can
+/// look ignored, while nobody misses a setting they never filled in.
+private struct VocabularySettingRow: View {
+  @State private var vocabulary = UserSettings.dictationVocabulary.joined(separator: ", ")
 
-  // MARK: - Vocabulary
-
-  /// Shown only for a model that takes one, unlike the language: that one can
-  /// look ignored, while nobody misses a setting they never filled in.
-  private var vocabularyRow: some View {
+  var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       SettingRow(
         title: "Vocabulary",
         description: "Names and terms to spell right, separated by commas."
       ) { EmptyView() }
 
-      TextField("", text: $vocabulary, prompt: Text("Hugging Face, Qwen3"), axis: .vertical)
+      TextField("Vocabulary", text: $vocabulary, prompt: Text("Hugging Face, Qwen3"), axis: .vertical)
         .labelsHidden()
         .lineLimit(2...5)
         .textFieldStyle(.roundedBorder)
@@ -219,18 +236,27 @@ struct DictationSettingsView: View {
         }
     }
   }
+}
 
-  // MARK: - Rewrite
+// MARK: - Rewrite
 
-  #if DEBUG
-    /// Held back from release builds -- see `UserSettings.dictationRewrites`.
-    private func rewriteSection(for model: Model) -> some View {
+#if DEBUG
+  /// Held back from release builds -- see `UserSettings.dictationRewrites`.
+  private struct RewriteSettingsSection: View {
+    let model: DictationChoice
+    let rewriters: [DictationChoice]
+    @State private var rewrites = UserSettings.dictationRewrites
+    @State private var rewriteModelId = UserSettings.dictationRewriteModelId
+    @State private var preloadsRewriter = UserSettings.dictationPreloadsRewriter
+
+    var body: some View {
+      let picked = rewriters.first { $0.id == rewriteModelId }
       Section {
         SettingRow(
           title: "Rewrite",
           description: "Cleans up what you said: drops hesitations, keeps only your corrections. Takes about as long again."
         ) {
-          Toggle("", isOn: $rewrites)
+          Toggle("Rewrite", isOn: $rewrites)
             .labelsHidden()
             .tint(.orange)
             .onChange(of: rewrites) { _, newValue in
@@ -239,102 +265,134 @@ struct DictationSettingsView: View {
         }
 
         if rewrites {
-          rewriteModelRow(for: model)
-
           VStack(alignment: .leading, spacing: 6) {
-            HStack {
-              Text("Instructions")
-              Spacer()
-              if rewritePrompt != Rewriter.defaultInstructions {
-                RestoreDefaultButton { rewritePrompt = Rewriter.defaultInstructions }
+            SettingRow(
+              title: "Rewrite with",
+              description: "Another model loads beside the dictation model, if memory allows. Else the one used least recently is unloaded."
+            ) {
+              Picker("Rewrite with", selection: $rewriteModelId) {
+                Text(model.rewrites ? "The dictation model" : "None")
+                  .tag(String?.none)
+                Divider()
+                ForEach(rewriters.filter { $0.id != model.id }) { rewriter in
+                  Text(rewriter.name).tag(String?.some(rewriter.id))
+                }
+                if let rewriteModelId, picked == nil {
+                  Text("\(ModelIdParser.plainName(rewriteModelId, showTags: true)) (not installed)")
+                    .tag(String?.some(rewriteModelId))
+                }
+              }
+              .labelsHidden()
+              .fixedSize()
+              .onChange(of: rewriteModelId) { _, newValue in
+                UserSettings.dictationRewriteModelId = newValue
               }
             }
-            TextEditor(text: $rewritePrompt)
-              .font(.system(size: 12))
-              .frame(height: 80)
-              .onChange(of: rewritePrompt) { _, newValue in
-                let isDefault =
-                  newValue == Rewriter.defaultInstructions
-                  || newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                UserSettings.dictationRewritePrompt = isDefault ? nil : newValue
-              }
 
-            if rewritePrompt != Rewriter.defaultInstructions {
-              SettingCaution(text: "With your own instructions, the result isn't checked against what you said.")
+            if rewriteModelId == nil, !model.rewrites {
+              SettingCaution(text: "This dictation model can't rewrite: pick a model to rewrite with.")
             }
           }
+
+          if let picked, picked.id != model.id {
+            SettingRow(
+              title: "Load it when you start",
+              description: "Saves the wait for it at the end, but holds its memory from the start of each dictation."
+            ) {
+              Toggle("Load it when you start", isOn: $preloadsRewriter)
+                .labelsHidden()
+                .onChange(of: preloadsRewriter) { _, newValue in
+                  UserSettings.dictationPreloadsRewriter = newValue
+                }
+            }
+          }
+
+          RewriteInstructionsRow()
         }
       }
     }
-  #endif
-
-  #if DEBUG
-    @ViewBuilder private func rewriteModelRow(for model: Model) -> some View {
-      let picked = rewriters.first { $0.id == rewriteModelId }
-      VStack(alignment: .leading, spacing: 6) {
-        SettingRow(
-          title: "Rewrite with",
-          description: "Another model loads beside the dictation model, if memory allows. Else the one used least recently is unloaded."
-        ) {
-          Picker("", selection: $rewriteModelId) {
-            Text(DictationModel.rewrites(model) ? "The dictation model" : "None")
-              .tag(String?.none)
-            Divider()
-            ForEach(rewriters.filter { $0.id != model.id }, id: \.id) { rewriter in
-              Text(ModelIdParser.plainName(rewriter.id, showTags: false))
-                .tag(String?.some(rewriter.id))
-            }
-            if let rewriteModelId, picked == nil {
-              Text("\(ModelIdParser.plainName(rewriteModelId, showTags: true)) (not installed)")
-                .tag(String?.some(rewriteModelId))
-            }
-          }
-          .labelsHidden()
-          .fixedSize()
-          .onChange(of: rewriteModelId) { _, newValue in
-            UserSettings.dictationRewriteModelId = newValue
-          }
-        }
-
-        if rewriteModelId == nil, !DictationModel.rewrites(model) {
-          SettingCaution(text: "This dictation model can't rewrite: pick a model to rewrite with.")
-        }
-      }
-
-      if let picked, picked.id != model.id {
-        SettingRow(
-          title: "Load it when you start",
-          description: "Saves the wait for it at the end, but holds its memory from the start of each dictation."
-        ) {
-          Toggle("", isOn: $preloadsRewriter)
-            .labelsHidden()
-            .onChange(of: preloadsRewriter) { _, newValue in
-              UserSettings.dictationPreloadsRewriter = newValue
-            }
-        }
-      }
-    }
-  #endif
-
-  // MARK: - Shortcut
-
-  private func save(shortcut newValue: GlobalHotkey.Combo?) {
-    // The setter makes the controller re-register the hotkey immediately.
-    UserSettings.dictationShortcut = newValue
-    shortcut = newValue
   }
 
-  // MARK: - Permissions
+  /// Its own view, as it changes with every key typed.
+  private struct RewriteInstructionsRow: View {
+    @State private var prompt = UserSettings.dictationRewritePrompt ?? Rewriter.defaultInstructions
 
-  private func permissionRow(
-    title: String, description: String, isGranted: Bool, grant: @escaping () -> Void
-  ) -> some View {
+    var body: some View {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text("Instructions")
+          Spacer()
+          if prompt != Rewriter.defaultInstructions {
+            RestoreDefaultButton { prompt = Rewriter.defaultInstructions }
+          }
+        }
+        TextEditor(text: $prompt)
+          .font(.system(size: 12))
+          .frame(height: 80)
+          .accessibilityLabel("Instructions")
+          .onChange(of: prompt) { _, newValue in
+            let isDefault =
+              newValue == Rewriter.defaultInstructions
+              || newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            UserSettings.dictationRewritePrompt = isDefault ? nil : newValue
+          }
+
+        if prompt != Rewriter.defaultInstructions {
+          SettingCaution(text: "With your own instructions, the result isn't checked against what you said.")
+        }
+      }
+    }
+  }
+#endif
+
+// MARK: - Permissions
+
+private struct PermissionsSettingsSection: View {
+  @State private var canRecord = DictationPermissions.canRecord
+  @State private var canInsert = DictationPermissions.canInsert
+
+  var body: some View {
+    Section {
+      PermissionRow(
+        title: "Microphone",
+        description: "Records your voice while you dictate, and only then. Nothing is saved to disk.",
+        isGranted: canRecord,
+        grant: DictationPermissions.requestMicrophone
+      )
+      // Permissions are granted in System Settings, with this window in the
+      // background. Nothing announces the change, so look while it's on
+      // screen. On one row: a modifier on several views is applied to each.
+      .task {
+        while !Task.isCancelled {
+          canRecord = DictationPermissions.canRecord
+          canInsert = DictationPermissions.canInsert
+          try? await Task.sleep(for: .seconds(1))
+        }
+      }
+      PermissionRow(
+        title: "Accessibility",
+        description: "Pastes the text where you're typing. Without it, the text is copied for you to paste.",
+        isGranted: canInsert,
+        grant: DictationPermissions.requestAccessibility
+      )
+    }
+  }
+}
+
+private struct PermissionRow: View {
+  let title: String
+  let description: String
+  let isGranted: Bool
+  let grant: () -> Void
+
+  var body: some View {
     SettingRow(title: title, description: description) {
       if isGranted {
         Label("Allowed", systemImage: "checkmark.circle.fill")
           .foregroundStyle(.secondary)
       } else {
         Button("Allow…", action: grant)
+          .accessibilityLabel("Allow \(title)")
       }
     }
   }
