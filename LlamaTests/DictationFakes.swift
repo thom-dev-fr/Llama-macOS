@@ -157,6 +157,7 @@ enum Models {
   static let qwenASR = make("qwen3a", id: "test/Qwen3-ASR:Q8_0")
   static let gemmaE2B = make("gemma4a", id: "test/Gemma-E2B:Q8_0")
   static let gemma12B = make("gemma4ua", id: "test/Gemma-12B:Q4_K_M")
+  static let lfm3Audio = make("lfm3a", id: "test/LFM3-Audio:Q4_K_M")
 }
 
 /// A dictation controller wired to fakes only.

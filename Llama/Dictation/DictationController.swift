@@ -38,9 +38,10 @@ final class DictationController {
   /// and the wait for the text grows with it.
   static let maxDuration: TimeInterval = 120
   private static let countdown: TimeInterval = 10
-  /// The shortest speech a chat model is trusted with as it's recorded. The
-  /// silence around it can't be cut then, and Gemma writes "1.7" for a lone
-  /// word in a lot of it. Cut to size it's understood, and as fast.
+  /// The shortest speech a model that writes once it's done is trusted with as
+  /// it's recorded. The silence around it can't be cut then, and Gemma writes
+  /// "1.7" for a lone word in a lot of it; LFM3 makes up text over silence.
+  /// Cut to size it's understood, and as fast.
   private static let minStreamed: TimeInterval = 3
   /// How long the microphone may take to open before the HUD says it's waiting.
   private static let slowMicrophone: TimeInterval = 0.4
@@ -238,22 +239,27 @@ final class DictationController {
     }
     switch DictationModel.route(for: model) {
     case .live:
-      session = startSession(with: model)
-    case .prompted where DictationModel.streamsWhilePrompted(model):
+      session = startSession(with: model, request: .live)
+    case .prompted where DictationModel.hearsWhileRecording(model):
       session = startSession(
         with: model,
-        instruction: Transcriber.instruction(
-          language: UserSettings.dictationLanguage, vocabulary: UserSettings.dictationVocabulary))
+        request: .prompted(
+          instruction: Transcriber.instruction(
+            language: UserSettings.dictationLanguage,
+            vocabulary: UserSettings.dictationVocabulary)))
+    case .batch where DictationModel.hearsWhileRecording(model):
+      session = startSession(
+        with: model, request: .transcription(language: UserSettings.dictationLanguage))
     case .prompted, .batch, nil:
       break
     }
   }
 
   private func startSession(
-    with model: Model, instruction: String? = nil
+    with model: Model, request: RealtimeTranscriber.Request
   ) -> RealtimeTranscriber {
     let session = RealtimeTranscriber(
-      modelId: model.id, instruction: instruction, server: server
+      modelId: model.id, request: request, server: server
     ) { [weak self] text in
       self?.hud.model.liveText = text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -433,23 +439,30 @@ final class DictationController {
     switch DictationModel.route(for: model) {
     case .live:
       // A retry has no session under way; the recording goes in all at once.
-      let running = session ?? startSession(with: model)
+      let running = session ?? startSession(with: model, request: .live)
       if session == nil { running.append(speech.samples) }
       return try await Self.finish(running)
     case .prompted:
-      return try await promptedText(of: speech, with: model, session: session)
+      return try await heardText(of: speech, session: session) {
+        try await Transcriber.transcribeByPrompt(
+          speech, modelId: model.id, language: UserSettings.dictationLanguage,
+          vocabulary: UserSettings.dictationVocabulary, server: self.server)
+      }
     case .batch, nil:
-      return try await Transcriber.transcribe(
-        speech, modelId: model.id, language: UserSettings.dictationLanguage,
-        vocabulary: DictationModel.takesVocabulary(model) ? UserSettings.dictationVocabulary : [],
-        server: server)
+      return try await heardText(of: speech, session: session) {
+        try await Transcriber.transcribe(
+          speech, modelId: model.id, language: UserSettings.dictationLanguage,
+          vocabulary: DictationModel.takesVocabulary(model) ? UserSettings.dictationVocabulary : [],
+          server: self.server)
+      }
     }
   }
 
-  /// What a chat model that listens makes of `speech`: from the session that
-  /// heard it, or else from the recording.
-  private func promptedText(
-    of speech: Recording, with model: Model, session: RealtimeTranscriber?
+  /// What a model that writes once it's done makes of `speech`: from the
+  /// session that heard it, or else from the recording, sent by `sending`.
+  private func heardText(
+    of speech: Recording, session: RealtimeTranscriber?,
+    orElse sending: () async throws -> String
   ) async throws -> String {
     if let session {
       if speech.duration < Self.minStreamed {
@@ -469,9 +482,7 @@ final class DictationController {
         }
       }
     }
-    return try await Transcriber.transcribeByPrompt(
-      speech, modelId: model.id, language: UserSettings.dictationLanguage,
-      vocabulary: UserSettings.dictationVocabulary, server: server)
+    return try await sending()
   }
 
   private static func finish(

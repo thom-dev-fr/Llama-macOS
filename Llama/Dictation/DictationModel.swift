@@ -11,13 +11,16 @@ import Foundation
 enum DictationModel {
   /// How the server turns a recording into text for a given model.
   enum Route: Equatable {
-    /// `POST /v1/audio/transcriptions`, once the recording is complete.
+    /// A model the server knows how to ask to transcribe. It hears the
+    /// recording through `/v1/realtime` as it's made when it can (see
+    /// `hearsWhileRecording`), and writes once that's complete; or all at once
+    /// through `POST /v1/audio/transcriptions`.
     case batch
     /// `/v1/realtime`, while the user speaks -- a Live Model.
     case live
     /// A chat model that listens, asked to transcribe. It hears the recording
     /// through `/v1/realtime` as it's made when it can (see
-    /// `streamsWhilePrompted`), and writes once that's complete; or all at once
+    /// `hearsWhileRecording`), and writes once that's complete; or all at once
     /// through `POST /v1/chat/completions`.
     case prompted
   }
@@ -38,8 +41,8 @@ enum DictationModel {
   static func route(for model: Model) -> Route? {
     switch model.scannedAudioProjector {
     // LFM3-Audio and LFM3-Omni. LFM3-Audio could also go live (its GGUF
-    // carries an `asr` template), but that path takes no language and turned
-    // French speech into English.
+    // carries an `asr` template), but that path takes no language: it put a
+    // French question, and "Traduis cette phrase en anglais", into English.
     case "lfm3a": .batch
     case "voxtral_rt": .live
     // Gemma 4: E2B and E4B (`gemma4a`), 12B (`gemma4ua`, the "unified"
@@ -60,11 +63,19 @@ enum DictationModel {
     }
   }
 
-  /// Whether `model`, prompted, can hear the recording as it's made. llama.cpp
-  /// streams audio into few of its encoders (`mtmd_support_audio_stream`);
-  /// the others get the recording once it's complete.
-  static func streamsWhilePrompted(_ model: Model) -> Bool {
-    model.scannedAudioProjector == "gemma4a"
+  /// Whether `model` can hear the recording as it's made, and write it out
+  /// once it's complete: there's less left to do then. llama.cpp streams audio
+  /// into few of its encoders (`mtmd_support_audio_stream`); the others get
+  /// the recording once it's complete. Not Live Models, which write as they
+  /// hear.
+  static func hearsWhileRecording(_ model: Model) -> Bool {
+    switch route(for: model) {
+    case .prompted: model.scannedAudioProjector == "gemma4a"
+    // LFM3 writes as faithfully either way (synthetic French voice, 45 s: the
+    // same text), 0.2 s sooner on 10 s of speech and 0.8 s on 45 s.
+    case .batch: model.scannedAudioProjector == "lfm3a"
+    case .live, nil: false
+    }
   }
 
   /// Whether `model` can be given a vocabulary: those that spell more of its
