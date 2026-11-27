@@ -4,13 +4,13 @@ import Testing
 @testable import Llama
 
 extension AppTests {
-  /// How long a recording may be: what the model's context holds, and no
-  /// longer than the model transcribes whole.
-  struct RecordingLimitTests {
+  /// The longest recording a model takes in one request: what its context
+  /// holds, and no longer than it transcribes whole.
+  struct LongestRequestTests {
     private func limit(
       _ model: Model, context: Int, vocabulary: [String] = []
-    ) -> DictationModel.RecordingLimit {
-      DictationModel.recordingLimit(for: model, context: context, vocabulary: vocabulary)
+    ) -> TimeInterval {
+      DictationModel.longestRequest(for: model, context: context, vocabulary: vocabulary)
     }
 
     /// The tokens a request for `seconds` of audio takes at most: the audio
@@ -29,7 +29,7 @@ extension AppTests {
     func `What's allowed fits in the context`(model: Model) {
       for context in [2_048, 4_096, 16_384] {
         let vocabulary = ["Hugging Face", "Qwen3", "llama.cpp", "Voxtral"]
-        let allowed = limit(model, context: context, vocabulary: vocabulary).duration
+        let allowed = limit(model, context: context, vocabulary: vocabulary)
         #expect(tokens(model, seconds: allowed, vocabulary: vocabulary) <= Double(context))
       }
     }
@@ -37,37 +37,35 @@ extension AppTests {
     @Test func `A larger context makes room for more`() {
       let small = limit(Models.gemmaE2B, context: 4_096)
       let large = limit(Models.gemmaE2B, context: 16_384)
-      #expect(small.isSetByContext && large.isSetByContext)
-      #expect(small.duration < 120, "Gemma's audio is dear: 25 tokens a second")
-      #expect(large.duration > 4 * 60)
+      #expect(small < 120, "Gemma's audio is dear: 25 tokens a second")
+      #expect(large > 4 * 60)
     }
 
     @Test func `No longer than the model transcribes whole`() {
-      let lfm3 = limit(Models.lfm3Audio, context: 32_768)
-      #expect(lfm3 == .init(duration: 60, isSetByContext: false))
-      #expect(limit(Models.gemmaE2B, context: 131_072).duration == 8 * 60)
+      #expect(limit(Models.lfm3Audio, context: 32_768) == 60)
+      #expect(limit(Models.gemmaE2B, context: 131_072) == 8 * 60)
     }
 
     @Test func `A Live Model writes into the audio's context`() {
       // Voxtral Realtime: 3,799 tokens for 300 s, text included.
-      #expect(limit(Models.voxtral, context: 4_096).duration == 300)
-      #expect(limit(Models.qwenASR, context: 4_096).duration < 200, "Room kept for the text")
+      #expect(limit(Models.voxtral, context: 4_096) == 300)
+      #expect(limit(Models.qwenASR, context: 4_096) < 200, "Room kept for the text")
     }
 
     @Test func `The vocabulary takes some of the context`() {
       let vocabulary = (1...40).map { "Term number \($0)" }
       let with = limit(Models.qwenASR, context: 4_096, vocabulary: vocabulary)
-      #expect(with.duration < limit(Models.qwenASR, context: 4_096).duration)
+      #expect(with < limit(Models.qwenASR, context: 4_096))
     }
 
     @Test func `A context too small still records`() {
-      #expect(limit(Models.gemmaE2B, context: 256).duration == 1)
+      #expect(limit(Models.gemmaE2B, context: 256) == 1)
     }
 
     @Test func `A family not tried is treated as the dearest`() {
       let untried = Models.make("nemotron_transcribe", id: "test/Nemotron:Q4_K_M")
       #expect(DictationModel.audioTokensPerSecond(untried) == 25)
-      #expect(limit(untried, context: 131_072).isSetByContext, "Not tried for long either")
+      #expect(limit(untried, context: 131_072) > 60 * 60, "Not tried for long either")
     }
 
     @Test func `The context is no more than the model was trained on`() {

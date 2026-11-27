@@ -55,17 +55,17 @@ extension AppTests {
       #expect(first.samples.count + second.samples.count == samples.count)
     }
 
-    @Test func `Only Live Models are held to a limit`() throws {
-      #expect(DictationModel.pieceLength(for: Models.voxtral) == nil)
-      let qwen = try #require(DictationModel.pieceLength(for: Models.qwenASR))
-      #expect(qwen < DictationModel.recordingLimit(for: Models.qwenASR).duration)
+    @Test func `Pieces are short of the longest request`() {
+      for model in [Models.voxtral, Models.qwenASR, Models.lfm3Audio] {
+        #expect(DictationModel.pieceLength(for: model) < DictationModel.longestRequest(for: model))
+      }
     }
 
     // MARK: Dictating
 
     @Test func `A long dictation goes in pieces while it's recorded`() async throws {
       let harness = Harness(model: Models.qwenASR)
-      let length = try #require(DictationModel.pieceLength(for: Models.qwenASR))
+      let length = DictationModel.pieceLength(for: Models.qwenASR)
       harness.tap()
       harness.recorder.receive(speech(seconds: 3 * length), levels: [])
       // Before the user is done.
@@ -77,18 +77,68 @@ extension AppTests {
       #expect(harness.server.requests.count == 4)
     }
 
-    @Test func `The model's session gives way to pieces`() async {
+    @Test func `A model that writes once it's done goes over HTTP once in pieces`() async {
       let harness = Harness(model: Models.lfm3Audio)
       harness.tap()
       await waitUntil { harness.server.sockets.count == 1 }
-      harness.recorder.receive(speech(seconds: 100), levels: [])
+      record(speech(seconds: 100), into: harness)
       await waitUntil { harness.server.requests.count == 2 }
       harness.controller.shortcutPressed(at: Harness.now)
       await waitUntil { harness.inserted == ["bonjour bonjour bonjour"] }
+      #expect(harness.server.sockets.count == 1)
       let committed = harness.server.sockets[0].sent.contains {
         $0["type"] as? String == "input_audio_buffer.commit"
       }
       #expect(!committed, "Its session was let go of")
+    }
+
+    /// Feeds `samples` a second at a time, as a microphone would, with the
+    /// controller's tick after each.
+    private func record(_ samples: [Int16], into harness: Harness) {
+      for start in stride(from: 0, to: samples.count, by: Recording.sampleRate) {
+        let end = min(start + Recording.sampleRate, samples.count)
+        harness.recorder.receive(Array(samples[start..<end]), levels: [])
+        harness.controller.tick()
+      }
+    }
+
+    @Test func `A Live Model's session hands over to the next at a pause`() async {
+      let model = Models.voxtral
+      let harness = Harness(model: model)
+      harness.tap()
+      let length = DictationModel.pieceLength(for: model)
+      record(speech(seconds: 2.2 * length), into: harness)
+      harness.controller.shortcutPressed(at: Harness.now)
+      // Voxtral's pieces are minutes long, slow to look through in a debug build.
+      await waitUntil(timeout: 30) { !harness.inserted.isEmpty || harness.isFailed }
+      let sockets = harness.server.sockets
+      // Cut at the first pause past half the length: one every 21 s here.
+      // The last may have heard nothing: the speech ended in a pause.
+      let heardAny = sockets.filter { !$0.audio.isEmpty }
+      #expect(heardAny.count >= 3)
+      #expect(harness.inserted == [heardAny.map { _ in "bonjour" }.joined(separator: " ")])
+      #expect(harness.server.requests.isEmpty, "Nothing sent over HTTP")
+      let heard = heardAny.map { Double($0.audio.count) / Double(Recording.sampleRate) }
+      #expect(heard.allSatisfy { $0 <= length + 1 }, "\(heard)")
+      #expect(heard.dropLast().allSatisfy { $0 >= length / 2 }, "The last is what was left")
+      let total = heard.reduce(0, +)
+      #expect(abs(total - Double(speech(seconds: 2.2 * length).count) / 16_000) < 1)
+    }
+
+    @Test func `The next session waits for the one before`() async {
+      let harness = Harness(model: Models.voxtral)
+      // The first never writes: its audio stays with it.
+      harness.server.makeSocket = { url in
+        let socket = FakeSocket(url: url)
+        if harness.server.sockets.isEmpty { socket.answersCommit = false }
+        return socket
+      }
+      harness.tap()
+      let length = DictationModel.pieceLength(for: Models.voxtral)
+      record(speech(seconds: 1.2 * length), into: harness)
+      try? await Task.sleep(for: .milliseconds(200))
+      #expect(harness.server.sockets.count == 1, "The second isn't connected yet")
+      harness.controller.cancel()
     }
 
     @Test func `What the model can't take whole goes in two`() async {
@@ -105,7 +155,7 @@ extension AppTests {
 
     @Test func `A piece that fails keeps what was transcribed`() async throws {
       let harness = Harness(model: Models.qwenASR)
-      let length = try #require(DictationModel.pieceLength(for: Models.qwenASR))
+      let length = DictationModel.pieceLength(for: Models.qwenASR)
       var failing = true
       harness.server.statusCode = { _ in harness.server.requests.count == 2 && failing ? 500 : 200 }
       harness.tap()
@@ -126,7 +176,7 @@ extension AppTests {
 
     @Test func `Escape drops the pieces`() async throws {
       let harness = Harness(model: Models.qwenASR)
-      let length = try #require(DictationModel.pieceLength(for: Models.qwenASR))
+      let length = DictationModel.pieceLength(for: Models.qwenASR)
       harness.server.beforeAnswering = { _ in try? await Task.sleep(for: .seconds(1)) }
       harness.tap()
       harness.recorder.receive(speech(seconds: 2 * length), levels: [])
@@ -140,7 +190,7 @@ extension AppTests {
 
     @Test func `Silent pieces are left out`() async throws {
       let harness = Harness(model: Models.qwenASR)
-      let length = try #require(DictationModel.pieceLength(for: Models.qwenASR))
+      let length = DictationModel.pieceLength(for: Models.qwenASR)
       harness.tap()
       harness.recorder.receive(
         Audio.silence(seconds: length + 5) + speech(seconds: 20), levels: [])
