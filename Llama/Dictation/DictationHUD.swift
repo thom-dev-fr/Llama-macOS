@@ -66,7 +66,13 @@ final class DictationHUDModel {
   /// Microphone levels, from 0 to 1, the last one now.
   var levels: [Float] = []
   var liveText = ""
-  var duration: TimeInterval = 0
+  var duration: TimeInterval = 0 {
+    didSet { isLong = duration >= Self.gaugeStart }
+  }
+  /// Whether the card shows how much of the time is used. Kept apart from
+  /// `duration`, which changes four times a second, so the card's layout is
+  /// only redrawn when this does.
+  private(set) var isLong = false
   var secondsLeft: Int?
   var isHandsFree = false
   var shortcut: String?
@@ -74,6 +80,7 @@ final class DictationHUDModel {
   var isCancelable = false
 
   static let levelCount = 64
+  private static let gaugeStart: TimeInterval = 60
 
   func append(level: Float) {
     levels.append(level)
@@ -125,12 +132,29 @@ final class DictationHUD {
 
   func show(_ message: DictationHUDModel.Message, for duration: Duration? = nil) {
     show(.message(message))
+    announce(message)
     guard let duration else { return }
     hideTask = Task { [weak self] in
       try? await Task.sleep(for: duration)
       guard !Task.isCancelled else { return }
       self?.hide()
     }
+  }
+
+  /// The card never takes focus, so VoiceOver wouldn't read it otherwise.
+  /// Messages only: they come once the microphone is closed, and VoiceOver
+  /// speaking while it's open would be in the dictation.
+  private func announce(_ message: DictationHUDModel.Message) {
+    NSAccessibility.post(
+      element: NSApp as Any, notification: .announcementRequested,
+      userInfo: [
+        .announcement: Self.announcement(for: message),
+        .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+  }
+
+  static func announcement(for message: DictationHUDModel.Message) -> String {
+    [message.title, message.help].compactMap { $0 }.joined(separator: ". ")
   }
 
   func hide() {
@@ -236,10 +260,10 @@ struct DictationHUDView: View {
 
 // MARK: - Recording
 
+/// What changes several times a second -- the levels, the time -- is read by
+/// views of its own, so the rest of the card isn't redrawn with it.
 private struct ListeningContent: View {
   let model: DictationHUDModel
-
-  private static let gaugeStart: TimeInterval = 60
 
   private var title: String {
     if model.isMicrophoneLive { return "Listening" }
@@ -249,7 +273,7 @@ private struct ListeningContent: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      LevelMeter(level: model.levels.last ?? 0, isLive: model.isMicrophoneLive)
+      LiveLevelMeter(model: model)
       Text(title)
         .fontWeight(.semibold)
       if let seconds = model.secondsLeft {
@@ -258,9 +282,7 @@ private struct ListeningContent: View {
           .monospacedDigit()
           .foregroundStyle(.red)
       } else if model.isMicrophoneLive {
-        Text(DurationText.string(model.duration))
-          .monospacedDigit()
-          .foregroundStyle(.secondary)
+        ElapsedText(model: model)
       }
       Spacer(minLength: 0)
       CancelHint(model: model)
@@ -278,12 +300,12 @@ private struct ListeningContent: View {
       }
     } else {
       if model.liveText.isEmpty {
-        Waveform(levels: model.levels, color: .red)
+        LiveWaveform(model: model, color: .red)
       } else {
         TailText(text: Text(model.liveText))
       }
-      if model.duration >= Self.gaugeStart {
-        TimeGauge(share: model.duration / DictationController.maxDuration)
+      if model.isLong {
+        LiveTimeGauge(model: model)
       } else if model.liveText.isEmpty, let shortcut = model.shortcut {
         Text(
           model.isHandsFree
@@ -293,6 +315,41 @@ private struct ListeningContent: View {
         .foregroundStyle(.secondary)
       }
     }
+  }
+}
+
+private struct LiveLevelMeter: View {
+  let model: DictationHUDModel
+
+  var body: some View {
+    LevelMeter(level: model.levels.last ?? 0, isLive: model.isMicrophoneLive)
+  }
+}
+
+private struct LiveWaveform: View {
+  let model: DictationHUDModel
+  let color: Color
+
+  var body: some View {
+    Waveform(levels: model.levels, color: color)
+  }
+}
+
+private struct ElapsedText: View {
+  let model: DictationHUDModel
+
+  var body: some View {
+    Text(DurationText.string(model.duration))
+      .monospacedDigit()
+      .foregroundStyle(.secondary)
+  }
+}
+
+private struct LiveTimeGauge: View {
+  let model: DictationHUDModel
+
+  var body: some View {
+    TimeGauge(share: model.duration / DictationController.maxDuration)
   }
 }
 
