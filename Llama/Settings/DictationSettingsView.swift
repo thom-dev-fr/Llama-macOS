@@ -350,6 +350,7 @@ private struct VocabularySettingRow: View {
 private struct PermissionsSettingsSection: View {
   @State private var canRecord = DictationPermissions.canRecord
   @State private var canInsert = DictationPermissions.canInsert
+  @State private var canReadClipboard = DictationPermissions.canReadClipboard
 
   var body: some View {
     Section {
@@ -366,6 +367,7 @@ private struct PermissionsSettingsSection: View {
         while !Task.isCancelled {
           canRecord = DictationPermissions.canRecord
           canInsert = DictationPermissions.canInsert
+          canReadClipboard = DictationPermissions.canReadClipboard
           try? await Task.sleep(for: .seconds(1))
         }
       }
@@ -374,6 +376,12 @@ private struct PermissionsSettingsSection: View {
         description: "Pastes the text where you're typing. Without it, the text is copied for you to paste.",
         isGranted: canInsert,
         grant: DictationPermissions.requestAccessibility
+      )
+      PermissionRow(
+        title: "Clipboard",
+        description: "Puts back what you had copied once the text is pasted. macOS calls it Paste from Other Apps: choose Always Allow.",
+        isGranted: canReadClipboard,
+        grant: DictationPermissions.requestClipboard
       )
     }
   }

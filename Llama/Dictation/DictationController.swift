@@ -525,6 +525,16 @@ final class DictationController {
           title: "Your clipboard now holds this text",
           help: "What you had copied couldn't be kept."),
         for: .seconds(4))
+    case .pastedWithoutAccess:
+      hud.show(
+        .init(
+          title: "Your clipboard now holds this text",
+          help: "Llama may only put back what you had copied with Paste from Other Apps allowed.",
+          actions: [
+            .init(title: "Dismiss") { [weak self] in self?.hideHUD() },
+            .init(title: "Allow…") { [weak self] in self?.offerClipboard() },
+          ]),
+        for: .seconds(8))
     case .copied:
       hud.show(
         .init(
@@ -621,6 +631,18 @@ final class DictationController {
             DictationPermissions.openMicrophoneSettings()
           },
         ]))
+  }
+
+  /// macOS's own words for it don't say what it's for. System Settings says a
+  /// change may only take once the app is quit.
+  private func offerClipboard() {
+    DictationPermissions.requestClipboard()
+    hud.show(
+      .init(
+        title: "Choose Always Allow for Llama",
+        help: "In Paste from Other Apps. Llama reads the clipboard only to put back what you had "
+          + "copied, once your dictation is pasted. You may have to reopen Llama."),
+      for: .seconds(12))
   }
 
   /// Stays until the user has answered: macOS's own words for it don't say

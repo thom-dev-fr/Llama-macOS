@@ -160,11 +160,14 @@ final class Harness {
   let server = FakeServer()
   let recorder = FakeRecorder()
   var model: Model?
+  /// Whether the clipboard may be read without macOS asking.
+  var canReadClipboard = true
   private(set) var inserted: [String] = []
   /// The test's own, for the user's to stay as it is.
   let pasteboard = NSPasteboard(name: .init("app.llama.tests.\(UUID().uuidString)"))
   lazy var inserter = TextInserter(
     pasteboard: pasteboard, canPaste: { true },
+    canRead: { [weak self] in self?.canReadClipboard ?? true },
     paste: { [weak self] in
       guard let self else { return }
       inserted.append(pasteboard.string(forType: .string) ?? "")
