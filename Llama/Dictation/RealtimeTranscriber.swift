@@ -2,10 +2,22 @@ import Foundation
 
 /// One dictation over the server's `/v1/realtime`: audio goes in as it's
 /// recorded. Text comes out while the user speaks with a Live Model, and once
-/// they're done with a chat model that listens.
+/// they're done with the others.
 @MainActor
 final class RealtimeTranscriber {
+  /// What the server is asked to do with the audio.
+  enum Request: Equatable {
+    /// A Live Model writes as it hears, in the language it hears.
+    case live
+    /// A chat model writes once the audio is complete, as `instruction` says.
+    case prompted(instruction: String)
+    /// A model the server knows how to ask writes once the audio is complete,
+    /// in `language`, or the one it hears when nil.
+    case transcription(language: String?)
+  }
+
   private let modelId: String
+  private let request: Request
   private let server: DictationServer
   private let onText: (String) -> Void
 
@@ -40,24 +52,30 @@ final class RealtimeTranscriber {
   /// The text so far.
   var text: String { completed + current }
 
-  /// `instruction` is what a chat model is asked to do with the audio; a Live
-  /// Model takes none. `onText` gets the whole text so far each time it grows.
+  /// `onText` gets the whole text so far each time it grows.
   init(
-    modelId: String, instruction: String? = nil, server: DictationServer,
+    modelId: String, request: Request, server: DictationServer,
     onText: @escaping (String) -> Void
   ) {
     self.modelId = modelId
+    self.request = request
     self.server = server
     self.onText = onText
     (outbox, enqueue) = AsyncStream.makeStream()
 
     var input: [String: Any] = ["format": ["type": "audio/pcm", "rate": Recording.sampleRate]]
     var update: [String: Any] = [:]
-    if let instruction {
-      // Otherwise the server has a conversation with a chat model, whatever
-      // intent the URL gives.
+    switch request {
+    case .live:
+      break
+    // Without the type, the server has a conversation with a model that
+    // chats, whatever intent the URL gives.
+    case .prompted(let instruction):
       update["type"] = "transcription"
       input["transcription"] = ["prompt": instruction]
+    case .transcription(let language):
+      update["type"] = "transcription"
+      if let language { input["transcription"] = ["language": language] }
     }
     update["audio"] = ["input": input]
     send(["type": "session.update", "session": update])
@@ -84,10 +102,10 @@ final class RealtimeTranscriber {
     do {
       let url = try Transcriber.url(
         scheme: "ws", path: "/v1/realtime",
-        query: [
-          URLQueryItem(name: "model", value: modelId),
-          URLQueryItem(name: "intent", value: "transcription"),
-        ])
+        query: [URLQueryItem(name: "model", value: modelId)]
+          // Only for a Live Model: with it, LFM3-Audio would transcribe live,
+          // which takes no language.
+          + (request == .live ? [URLQueryItem(name: "intent", value: "transcription")] : []))
       let socket = server.open(url)
       self.socket = socket
       receiving = Task { [weak self] in await self?.receive(from: socket) }
