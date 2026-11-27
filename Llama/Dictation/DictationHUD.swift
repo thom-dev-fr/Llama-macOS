@@ -67,8 +67,11 @@ final class DictationHUDModel {
   var levels: [Float] = []
   var liveText = ""
   var duration: TimeInterval = 0 {
-    didSet { isLong = duration >= Self.gaugeStart }
+    didSet { isLong = limit.isFinite && duration >= min(Self.gaugeStart, limit / 2) }
   }
+  /// How long the recording may go on, if not for good. The gauge shows from
+  /// a minute in, or halfway through a shorter one.
+  var limit: TimeInterval = .infinity
   /// Whether the card shows how much of the time is used. Kept apart from
   /// `duration`, which changes four times a second, so the card's layout is
   /// only redrawn when this does.
@@ -101,7 +104,8 @@ final class DictationHUD {
   private var panel: NSPanel?
   private var hideTask: Task<Void, Never>?
 
-  func showListening(isCancelable: Bool, modelName: String) {
+  func showListening(isCancelable: Bool, modelName: String, limit: TimeInterval) {
+    model.limit = limit
     model.isMicrophoneLive = false
     model.isMicrophoneSlow = false
     model.inputName = nil
@@ -349,7 +353,7 @@ private struct LiveTimeGauge: View {
   let model: DictationHUDModel
 
   var body: some View {
-    TimeGauge(share: model.duration / DictationController.maxDuration)
+    TimeGauge(share: model.duration / model.limit)
   }
 }
 

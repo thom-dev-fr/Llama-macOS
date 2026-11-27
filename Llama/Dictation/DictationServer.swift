@@ -94,8 +94,10 @@ struct DictationServer {
     open: { url in
       let config = URLSessionConfiguration.ephemeral
       // This also bounds how long the socket may go without receiving
-      // anything, which a pause in the dictation makes it do.
-      config.timeoutIntervalForRequest = 300
+      // anything, which it does for as long as the user speaks to a model
+      // that only writes once they're done -- 8 min with Gemma. Once the
+      // audio has ended, `RealtimeTranscriber.patience` bounds the wait.
+      config.timeoutIntervalForRequest = 3_600
       let session = URLSession(configuration: config)
       let task = session.webSocketTask(with: url)
       task.resume()

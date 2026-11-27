@@ -20,12 +20,28 @@ extension AppTests {
 
     @Test func `The gauge shows only after a minute`() {
       let model = DictationHUDModel()
+      model.limit = 300
       model.duration = 59.9
       #expect(!model.isLong)
       model.duration = 60
       #expect(model.isLong)
       model.duration = 0
       #expect(!model.isLong)
+    }
+
+    @Test func `No gauge without a limit`() {
+      let model = DictationHUDModel()
+      model.duration = 600
+      #expect(!model.isLong)
+    }
+
+    @Test func `The gauge shows halfway through a short recording`() {
+      let model = DictationHUDModel()
+      model.limit = 60
+      model.duration = 29.9
+      #expect(!model.isLong)
+      model.duration = 30
+      #expect(model.isLong)
     }
 
     @Test func `Choices carry what the rows show`() {

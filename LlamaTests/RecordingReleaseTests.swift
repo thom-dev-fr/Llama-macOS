@@ -18,7 +18,7 @@ extension AppTests {
     @Test func `Recorder keeps nothing once stopped`() {
       let recorder = AudioRecorder()
       recorder.reset(isBluetooth: false)
-      recorder.receive(Audio.speech(seconds: DictationController.maxDuration), levels: [])
+      recorder.receive(Audio.speech(seconds: 120), levels: [])
       var recording = recorder.stop()
       #expect(recording.samples.count == 1_920_000)
       #expect(recorder.recording.samples.count == 0)

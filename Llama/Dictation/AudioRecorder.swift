@@ -57,6 +57,19 @@ class AudioRecorder {
     return recording
   }
 
+  /// Hands over what's been heard up to `end`, an index into
+  /// `recording.samples`, and keeps recording the rest: a piece of a long
+  /// dictation, which leaves the recorder holding only what's still to send.
+  /// Once the microphone hears, as `openedAt` is settled then.
+  func takePiece(upTo end: Int) -> Recording {
+    let end = min(max(end, recording.openedAt), recording.samples.count)
+    let piece = Recording(samples: Array(recording.samples[recording.openedAt..<end]))
+    recording.samples.removeSubrange(0..<end)
+    recording.openedAt = 0
+    handedOver = max(handedOver - end, 0)
+    return piece
+  }
+
   private static var defaultInput: AudioObjectID? {
     var device = AudioObjectID(kAudioObjectUnknown)
     guard
