@@ -10,7 +10,6 @@ enum TestDefaults {
     UserDefaults.standard.setVolatileDomain(values, forName: UserDefaults.argumentDomain)
   }
 
-  /// No vocabulary, no rewrite, English.
   static func reset() {
     use([
       "dictationLanguage": "en",

@@ -1,7 +1,6 @@
 import AVFoundation
 import AppKit
 
-/// The system permissions dictation needs.
 enum DictationPermissions {
   static var canRecord: Bool {
     AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -21,8 +20,6 @@ enum DictationPermissions {
   /// without it -- the text is left on the clipboard.
   static var canInsert: Bool { AXIsProcessTrusted() }
 
-  /// Asks for Accessibility: shows the system prompt, which lists the app in
-  /// System Settings and leads there.
   static func requestAccessibility() {
     let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
     _ = AXIsProcessTrustedWithOptions(options as CFDictionary)

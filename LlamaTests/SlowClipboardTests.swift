@@ -4,8 +4,8 @@ import XCTest
 @testable import Llama
 
 /// A clipboard too slow to save is left as it was, and the text offered to
-/// copy instead (point 7 of the review). The clipboard is read on the main
-/// thread, as `NSPasteboard` must be, so one slow read still holds it up.
+/// copy instead. The clipboard is read on the main thread, as `NSPasteboard`
+/// must be, so one slow read still holds it up.
 @MainActor
 final class SlowClipboardTests: XCTestCase {
   private static let slow = NSPasteboard.PasteboardType("app.llama.tests.slow")
@@ -22,7 +22,6 @@ final class SlowClipboardTests: XCTestCase {
   }
   private let provider = SlowProvider()
 
-  /// Data promised by a slow app, then "A".
   private func copySlowThenA(to pasteboard: NSPasteboard) {
     let promised = NSPasteboardItem()
     promised.setDataProvider(provider, forTypes: [Self.slow])

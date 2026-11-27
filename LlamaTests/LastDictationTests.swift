@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Llama
 
-/// The menu's card acts on the text it shows (point 5 of the review).
+/// The menu's card acts on the text it shows.
 @MainActor
 final class LastDictationTests: XCTestCase {
   private func dictate(_ text: String, with harness: Harness) async {

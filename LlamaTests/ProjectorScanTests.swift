@@ -3,8 +3,8 @@ import XCTest
 @testable import Llama
 
 /// The cache scan reads what a projector takes once, and gets every family
-/// dictation knows right from it (point 9 of the review). On a cache of the
-/// test's own, with GGUF headers and nothing else in the files.
+/// dictation knows right from it. On a cache of the test's own, with GGUF
+/// headers and nothing else in the files.
 final class ProjectorScanTests: XCTestCase {
   private var cache: URL!
 
@@ -55,7 +55,6 @@ final class ProjectorScanTests: XCTestCase {
     return data
   }
 
-  /// A model in the cache, with a projector whose header is `projector`.
   private func install(_ repo: String, projector: Data) throws {
     let snapshot = cache.appendingPathComponent("models--test--\(repo)/snapshots/0")
     try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)

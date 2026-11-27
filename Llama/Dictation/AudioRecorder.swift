@@ -25,17 +25,14 @@ class AudioRecorder {
   private var engine: AVAudioEngine?
   private var configObserver: NSObjectProtocol?
   private(set) var recording = Recording()
-  /// Whether the microphone hears the user yet. What's said until then is lost.
   private(set) var isLive = false
   /// Follows a Bluetooth microphone as it opens. Nil with any other, which
   /// hears from its first buffer.
   private var opening: MicrophoneOpening?
-  /// The microphone's name. Can change during a recording, with the microphone.
   private(set) var inputName: String?
   /// How many samples have gone to `onChunk`, or been held back from it.
   private var handedOver = 0
 
-  /// Whether the user lets the app record.
   var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
   func start() throws {
@@ -43,8 +40,6 @@ class AudioRecorder {
     try startEngine()
   }
 
-  /// Starts a new recording, from a microphone that opens like a Bluetooth
-  /// one or hears from its first buffer.
   func reset(isBluetooth: Bool) {
     recording = Recording()
     isLive = false
@@ -163,8 +158,6 @@ class AudioRecorder {
     }
   }
 
-  /// Takes a buffer the microphone delivered: its samples, the level of each
-  /// `levelInterval` of it, and how long it lasts.
   func receive(_ samples: [Int16], levels: [Float], duration: TimeInterval) {
     // The recording keeps it all; what's before the opening is left out
     // wherever it's listened to (see `Recording.openedAt`).
@@ -228,8 +221,8 @@ class AudioRecorder {
     return output
   }
 
-  /// The level of each `levelInterval` of a tap buffer. From the buffer as it
-  /// comes: PCM16 rounds away the difference `MicrophoneOpening` goes by.
+  /// From the buffer as it comes: PCM16 rounds away the difference
+  /// `MicrophoneOpening` goes by.
   nonisolated private static func levels(of buffer: AVAudioPCMBuffer) -> [Float] {
     let size = Int(buffer.format.sampleRate * levelInterval)
     let count = Int(buffer.frameLength)
@@ -242,9 +235,8 @@ class AudioRecorder {
     }
   }
 
-  /// Converts one tap buffer. Runs on the audio thread; the converter carries
-  /// the resampler's state between buffers, so it must be the same one for a
-  /// whole recording.
+  /// The converter carries the resampler's state between buffers, so it must
+  /// be the same one for a whole recording.
   nonisolated private static func convert(
     _ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter, to format: AVAudioFormat
   ) -> [Int16]? {

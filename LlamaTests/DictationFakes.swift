@@ -17,9 +17,7 @@ final class FakeServer {
   private(set) var sockets: [FakeSocket] = []
   /// The answer to each request: a JSON body, status 200.
   var answer: (URLRequest) -> Any = { _ in ["text": "bonjour"] }
-  /// Runs before each answer, for as long as the test wants it to take.
   var beforeAnswering: (URLRequest) async -> Void = { _ in }
-  /// How each new socket behaves.
   var makeSocket: (URL) -> FakeSocket = { FakeSocket(url: $0) }
 
   /// Weak throughout: a dictation's tasks can outlive the test that started
@@ -46,7 +44,6 @@ final class FakeServer {
       patience: patience)
   }
 
-  /// Whether anything at all left for the server: a request, or a socket.
   var heardAnything: Bool { !requests.isEmpty || !sockets.isEmpty }
 }
 
@@ -66,7 +63,6 @@ final class FakeSocket {
     (incoming, push) = AsyncStream.makeStream()
   }
 
-  /// All the audio appended, in order.
   var audio: [Int16] {
     sent.filter { $0["type"] as? String == "input_audio_buffer.append" }
       .flatMap { event -> [Int16] in
@@ -96,7 +92,6 @@ final class FakeSocket {
   }
 }
 
-/// A microphone that hears whatever the test hands it, through `receive`.
 @MainActor
 final class FakeRecorder: AudioRecorder {
   var isBluetooth = false
@@ -160,13 +155,11 @@ enum Models {
   static let lfm3Audio = make("lfm3a", id: "test/LFM3-Audio:Q4_K_M")
 }
 
-/// A dictation controller wired to fakes only.
 @MainActor
 final class Harness {
   let server = FakeServer()
   let recorder = FakeRecorder()
   var model: Model?
-  /// What was pasted, in order.
   private(set) var inserted: [String] = []
   /// The test's own, for the user's to stay as it is.
   let pasteboard = NSPasteboard(name: .init("app.llama.tests.\(UUID().uuidString)"))
@@ -194,7 +187,6 @@ final class Harness {
     controller.shortcutPressed(at: Harness.now)
   }
 
-  /// A 50 ms press of the shortcut.
   func tap() {
     let time = Harness.now
     controller.shortcutPressed(at: time)
@@ -213,7 +205,6 @@ final class Harness {
     return false
   }
 
-  /// The title of the card the HUD shows, if it shows one.
   var message: String? {
     if case .message(let message) = controller.hud.model.phase { return message.title }
     return nil
@@ -221,7 +212,6 @@ final class Harness {
 }
 
 extension XCTestCase {
-  /// Waits on the main actor until `condition` holds, failing after `timeout`.
   @MainActor
   func waitUntil(
     timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line,
@@ -239,7 +229,6 @@ extension XCTestCase {
 }
 
 extension AudioRecorder {
-  /// Takes `samples` as one buffer, at 16 kHz.
   func receive(_ samples: [Int16], levels: [Float]) {
     receive(samples, levels: levels, duration: Double(samples.count) / Double(Recording.sampleRate))
   }

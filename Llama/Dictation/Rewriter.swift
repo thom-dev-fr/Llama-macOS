@@ -10,7 +10,6 @@ import os.log
 enum Rewriter {
   private static let logger = Logger(subsystem: Logging.subsystem, category: "Rewriter")
 
-  /// What the model is asked to do, unless the user wrote their own.
   static let defaultInstructions = """
     remove filler words, repetitions and false starts; when the speaker corrects themselves keep \
     only the correction. Change nothing else: same language, same words, same order; numbers and \
@@ -37,9 +36,8 @@ enum Rewriter {
     ),
   ]
 
-  /// Rewrites `text` with `modelId`, a chat model. Gives `text` back unchanged
-  /// when that fails -- `server` not being up included -- or strays from what
-  /// was said.
+  /// Gives `text` back unchanged when the rewrite fails -- `server` not being
+  /// up included -- or strays from what was said.
   @MainActor static func rewrite(
     _ text: String, modelId: String, instructions: String?, server: DictationServer
   ) async -> String {
@@ -97,7 +95,6 @@ enum Rewriter {
     return previous[b.count]
   }
 
-  /// The words of `text`, without case or punctuation.
   private static func words(in text: String) -> [String] {
     text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
       .filter { !$0.isEmpty }

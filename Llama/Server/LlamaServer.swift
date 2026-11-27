@@ -850,7 +850,6 @@ class LlamaServer {
     state == .running && activeProcess?.isRunning == true
   }
 
-  /// Starts the server unless it's running or starting.
   func startIfStopped() {
     if !isRunning && !isLoading {
       start()

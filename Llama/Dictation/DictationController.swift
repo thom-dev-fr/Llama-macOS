@@ -20,15 +20,10 @@ final class DictationController {
     case idle
     /// With the model picked when it began: the pick can change meanwhile.
     case recording(Model, handsFree: Bool)
-    /// The recording is over and its text is on the way.
     case transcribing(Model)
-    /// The text couldn't be had, or there seemed to be none. The recording is
-    /// kept for a retry.
     case failed(Recording, Model)
   }
 
-  /// A press shorter than this is a tap, which leaves the recording running.
-  /// Timed between the key's own events.
   private static let tapLimit: TimeInterval = 0.3
   /// How long to go on recording past the end: the user lets go on their last
   /// syllable, and audio arrives in buffers (see `AudioRecorder.stop`).
@@ -43,17 +38,13 @@ final class DictationController {
   /// "1.7" for a lone word in a lot of it; LFM3 makes up text over silence.
   /// Cut to size it's understood, and as fast.
   private static let minStreamed: TimeInterval = 3
-  /// How long the microphone may take to open before the HUD says it's waiting.
   private static let slowMicrophone: TimeInterval = 0.4
 
   private let logger = Logger(subsystem: Logging.subsystem, category: "Dictation")
   let hud = DictationHUD()
   private let recorder: AudioRecorder
-  /// Where the audio goes, only once it's up.
   private let server: DictationServer
-  /// The model a new dictation is to use, nil when there's none to.
   private let pickModel: () -> Model?
-  /// Puts the text where the user is typing.
   private let inserter: TextInserter
   private(set) var state = State.idle
 
@@ -72,9 +63,7 @@ final class DictationController {
   /// there, then let go: it's what a dictation holds the most of -- 2 million
   /// samples for the longest -- and a Rewrite can take seconds more.
   private var pending: Recording?
-  /// What hears a recording in progress, with a model that can.
   private var session: RealtimeTranscriber?
-  /// Waits for the user to allow pasting, in System Settings.
   private var accessWait: Task<Void, Never>?
 
   /// The text of the last dictation, for when it was pasted where nothing takes
@@ -104,8 +93,6 @@ final class DictationController {
     }
   }
 
-  /// (Re)register the hotkey from the current setting, as
-  /// `GlobalInputController.registerHotkey` does.
   func registerHotkey() {
     hotkey = nil
     defer {
@@ -130,19 +117,16 @@ final class DictationController {
     }
   }
 
-  /// Registers the hotkey again if it couldn't be had, once the quick prompt
-  /// has let go of the combo this one was after.
+  /// Once the quick prompt has let go of the combo this one was after.
   func registerHotkeyIfMissing() {
     guard hotkey == nil else { return }
     registerHotkey()
   }
 
-  /// Whether the shortcut works. It doesn't when something else has it.
   var isShortcutRegistered: Bool { hotkey != nil }
 
-  /// Why the shortcut doesn't work, if it doesn't, as Settings and the menu
-  /// say it. A combo can only be registered once, so the second to ask for it
-  /// is silently without one.
+  /// A combo can only be registered once, so the second to ask for it is
+  /// silently without one.
   var shortcutCaution: String? {
     guard let shortcut = UserSettings.dictationShortcut else { return nil }
     if shortcut == UserSettings.globalInputShortcut {
@@ -178,7 +162,6 @@ final class DictationController {
   // MARK: - Recording
 
   private func begin() {
-    // Starting over drops a recording kept for a retry.
     state = .idle
     hideHUD()
 
@@ -304,7 +287,6 @@ final class DictationController {
     fail("The microphone was disconnected", recording: recorder.stop(), model: model)
   }
 
-  /// Ends the recording and turns it into text.
   private func finish(with model: Model) {
     endRecording()
     state = .transcribing(model)
@@ -323,7 +305,6 @@ final class DictationController {
     limitTimer = nil
   }
 
-  /// Drops the dictation, whatever stage it's at.
   func cancel() {
     endRecording()
     transcription?.cancel()
@@ -381,7 +362,6 @@ final class DictationController {
 
   // MARK: - Text
 
-  /// Turns `pending` into text, and the text into what's inserted.
   private func transcribe(with model: Model, isRetry: Bool = false) async {
     guard var text = await transcription(with: model, isRetry: isRetry) else { return }
     pending = nil
@@ -402,10 +382,8 @@ final class DictationController {
     deliver(text)
   }
 
-  /// The Transcription of `pending`, or nil when there's none to go on with:
-  /// nothing was heard, the server failed, or the dictation was dropped. Says
-  /// so where it has to. The recording is only held here, for this to return
-  /// before a Rewrite.
+  /// Nil when there's nothing to go on with, the failure already shown. The
+  /// recording is only held here, so it's let go before a Rewrite.
   private func transcription(with model: Model, isRetry: Bool) async -> String? {
     guard let recording = pending else { return nil }
     let session = session
@@ -458,8 +436,6 @@ final class DictationController {
     }
   }
 
-  /// What a model that writes once it's done makes of `speech`: from the
-  /// session that heard it, or else from the recording, sent by `sending`.
   private func heardText(
     of speech: Recording, session: RealtimeTranscriber?,
     orElse sending: () async throws -> String
@@ -477,7 +453,6 @@ final class DictationController {
           logger.error(
             "Realtime session failed, sending the recording: \(error.localizedDescription, privacy: .public)"
           )
-          // The recording is written from the start.
           hud.model.liveText = ""
         }
       }
@@ -495,7 +470,6 @@ final class DictationController {
     }
   }
 
-  /// Says so, and offers to transcribe anyway when there's something there.
   private func reportNothingHeard(in recording: Recording, model: Model, isRetry: Bool) {
     finishDictation()
     guard !isRetry, recording.trimmedToSpeech(leniently: true) != nil else {
@@ -533,8 +507,7 @@ final class DictationController {
     insert(text)
   }
 
-  /// Puts `text`, a dictation the menu showed, where the user is typing. The
-  /// one shown, not the last: another may have ended since.
+  /// The dictation the menu showed, not `lastText`: another may have ended since.
   func insertAgain(_ text: String) {
     insert(text)
   }
@@ -650,9 +623,8 @@ final class DictationController {
         ]))
   }
 
-  /// Asks to be allowed to paste, and stays until the user has answered:
-  /// macOS's own words for it don't say what it's for. `text` is on the
-  /// clipboard meanwhile.
+  /// Stays until the user has answered: macOS's own words for it don't say
+  /// what it's for.
   private func offerAccessibility(_ text: String) {
     DictationPermissions.requestAccessibility()
     hud.show(
@@ -679,8 +651,7 @@ final class DictationController {
 
   // MARK: - Messages
 
-  /// What's wrong with the engine, and what to do about it as far as it can be
-  /// told from where it comes from (see `LoadFailureView`).
+  /// Same advice as `LoadFailureView`.
   private static var engineMessage: DictationHUDModel.Message {
     let install = LlamaInstallManager.shared
     guard install.currentVersion != nil else {

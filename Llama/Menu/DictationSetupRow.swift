@@ -46,7 +46,6 @@ final class DictationSetupRow: ItemView {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  /// What stands between the user and dictating, the first thing first.
   static func subtitle(engineSupported: Bool, hasShortcut: Bool, hasModel: Bool) -> String {
     if !engineSupported { return "Needs llama.cpp \(DictationModel.minEngine.tag) or newer" }
     if !hasModel { return "Needs a speech model" }

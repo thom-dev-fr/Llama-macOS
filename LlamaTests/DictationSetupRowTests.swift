@@ -2,7 +2,6 @@ import XCTest
 
 @testable import Llama
 
-/// What the menu's row says stands between the user and dictating.
 @MainActor
 final class DictationSetupRowTests: XCTestCase {
   func testAShortcutIsAskedForOnceAModelIsInstalled() {

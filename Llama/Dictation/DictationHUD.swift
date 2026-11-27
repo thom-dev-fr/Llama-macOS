@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// What the dictation HUD shows.
 @MainActor
 @Observable
 final class DictationHUDModel {
@@ -11,7 +10,6 @@ final class DictationHUDModel {
     case message(Message)
   }
 
-  /// What the wait for the text is for.
   enum Step {
     case loadingModel
     case transcribing
@@ -29,7 +27,6 @@ final class DictationHUDModel {
     }
   }
 
-  /// Something to tell the user, with what they can do about it.
   struct Message {
     enum Symbol { case success, warning, microphoneOff }
 
@@ -38,7 +35,6 @@ final class DictationHUDModel {
     var help: String?
     /// Dictated text, on the clipboard for the user to paste.
     var text: String?
-    /// What shows of the recording kept for a retry.
     var kept: Kept?
     /// Buttons, the main one last. One by itself only closes the card.
     var actions: [Action] = []
@@ -64,28 +60,19 @@ final class DictationHUDModel {
 
   var phase: Phase = .listening
   var step: Step = .transcribing
-  /// Whether the microphone is delivering sound, so it's time to speak.
   var isMicrophoneLive = false
-  /// Set when the microphone is taking long enough to open to say so.
   var isMicrophoneSlow = false
   var inputName: String?
   /// Microphone levels, from 0 to 1, the last one now.
   var levels: [Float] = []
-  /// The text so far, from a model that shows it as it writes. Empty with any other.
   var liveText = ""
-  /// How long the user has been speaking, then how long they spoke.
   var duration: TimeInterval = 0
-  /// Set in the last seconds before the recording stops by itself.
   var secondsLeft: Int?
-  /// Whether recording goes on once the shortcut is released.
   var isHandsFree = false
-  /// The shortcut, as the user reads it.
   var shortcut: String?
   var modelName = ""
-  /// Whether Escape drops the dictation.
   var isCancelable = false
 
-  /// How many levels the waveform has room for.
   static let levelCount = 64
 
   func append(level: Float) {
@@ -121,13 +108,11 @@ final class DictationHUD {
     show(.listening)
   }
 
-  /// The wait for the text, once the user has spoken.
   func showTranscribing() {
     model.secondsLeft = nil
     show(.transcribing)
   }
 
-  /// The wait for the text of a recording that was kept.
   func showTranscribing(_ recording: Recording, isCancelable: Bool, modelName: String) {
     model.levels = recording.meterLevels(count: DictationHUDModel.levelCount)
     // The text of the attempt that failed, which this one writes again.
@@ -138,7 +123,6 @@ final class DictationHUD {
     showTranscribing()
   }
 
-  /// Shows `message` for `duration`, or until it's answered or replaced.
   func show(_ message: DictationHUDModel.Message, for duration: Duration? = nil) {
     show(.message(message))
     guard let duration else { return }
@@ -163,7 +147,6 @@ final class DictationHUD {
 
     let panel = panel ?? makePanel()
     self.panel = panel
-    // Clicks pass through unless there's something to click.
     if case .message(let message) = phase {
       panel.ignoresMouseEvents = message.actions.isEmpty
     } else {
@@ -194,7 +177,6 @@ final class DictationHUD {
     return panel
   }
 
-  /// Bottom center of the screen the user is typing on.
   private func position(_ panel: NSPanel) {
     guard let frame = NSScreen.main?.visibleFrame else { return }
     panel.setFrameOrigin(
@@ -257,7 +239,6 @@ struct DictationHUDView: View {
 private struct ListeningContent: View {
   let model: DictationHUDModel
 
-  /// From when to show how much of the time allowed is used up.
   private static let gaugeStart: TimeInterval = 60
 
   private var title: String {
@@ -344,7 +325,6 @@ private struct TranscribingContent: View {
         .lineLimit(1)
         .truncationMode(.middle)
     } else {
-      // A dot that blinks after the last word: more is coming.
       TimelineView(.periodic(from: .now, by: 0.6)) { context in
         let isOn = Int(context.date.timeIntervalSinceReferenceDate / 0.6).isMultiple(of: 2)
         TailText(
@@ -427,8 +407,8 @@ private struct MessageContent: View {
 // MARK: - Parts
 
 /// The end of a text that may be long: the words just said are the ones to
-/// check. Six lines, scrolled to the bottom. Not `truncationMode(.head)`: over
-/// several lines it keeps the first ones and drops the middle.
+/// check. Not `truncationMode(.head)`: over several lines it keeps the first
+/// ones and drops the middle.
 private struct TailText: View {
   let text: Text
 
@@ -443,14 +423,12 @@ private struct TailText: View {
 }
 
 private enum DurationText {
-  /// Minutes and seconds, as in "1:07".
   static func string(_ duration: TimeInterval) -> String {
     let seconds = Int(max(duration, 0))
     return String(format: "%d:%02d", seconds / 60, seconds % 60)
   }
 }
 
-/// A key and what it does.
 private struct KeyHint: View {
   let label: String
   let key: String
@@ -497,7 +475,7 @@ private struct CardButtonStyle: ButtonStyle {
   }
 }
 
-/// How much of the time allowed is used up. Drawn by hand for the same reason.
+/// Drawn by hand, for the same reason as `CardButtonStyle`.
 private struct TimeGauge: View {
   let share: Double
 
@@ -518,7 +496,6 @@ private struct TimeGauge: View {
   }
 }
 
-/// Levels side by side, over time.
 private struct Waveform: View {
   let levels: [Float]
   let color: Color
@@ -537,13 +514,11 @@ private struct Waveform: View {
   }
 }
 
-/// A few bars that rise with the microphone level. Grey until there is one,
-/// since red says speak.
+/// Grey until the microphone is live, since red says speak.
 private struct LevelMeter: View {
   let level: Float
   let isLive: Bool
 
-  /// Each bar's share of the level: taller in the middle.
   private static let weights: [CGFloat] = [0.6, 1, 0.6]
 
   var body: some View {

@@ -37,18 +37,15 @@ final class TextInserter {
     case clipboardKept
   }
 
-  /// What reading the clipboard gave.
   private enum Snapshot {
     case saved([NSPasteboardItem])
     /// Nothing to put back, or nothing that should be.
     case unread
-    /// It was taking too long: the rest wasn't read.
     case tooSlow
   }
 
   private let pasteboard: NSPasteboard
   private let canPaste: () -> Bool
-  /// Presses ⌘V.
   private let paste: () -> Void
 
   /// The clipboard's change count when it last held dictated text and nothing
@@ -64,7 +61,6 @@ final class TextInserter {
     self.paste = paste
   }
 
-  /// Pastes `text`, or, without the permission to, leaves it on the clipboard.
   func insert(_ text: String) -> Outcome {
     let canPaste = canPaste()
     let isOwn = pasteboard.changeCount == ownChangeCount
@@ -110,8 +106,6 @@ final class TextInserter {
     return .pasted
   }
 
-  /// Leaves `text` on the clipboard for the user to paste, in place of what's
-  /// there.
   func copy(_ text: String) {
     saved = nil
     pasteboard.prepareForNewContents(with: .currentHostOnly)

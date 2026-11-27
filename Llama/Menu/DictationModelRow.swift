@@ -73,8 +73,6 @@ final class DictationModelRow: ItemView, NSMenuDelegate {
     return item
   }
 
-  /// Live Models first, then those that write once the user is done; each
-  /// says if it takes a vocabulary, and the last item opens Settings.
   static func submenuItems(
     models: [Model], selectedId: String?, showTags: (Model) -> Bool
   ) -> [NSMenuItem] {
@@ -121,7 +119,6 @@ final class DictationModelRow: ItemView, NSMenuDelegate {
   }
 }
 
-/// What the submenu's items do.
 final class DictationModelPicker: NSObject {
   var openSettings: () -> Void = {}
 
@@ -135,7 +132,6 @@ final class DictationModelPicker: NSObject {
   }
 }
 
-/// The Dictation section's header: its name, and its shortcut as key caps.
 final class DictationHeaderView: ItemView {
   override var highlightEnabled: Bool { false }
 
@@ -163,7 +159,6 @@ final class DictationHeaderView: ItemView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-/// One key of a shortcut, drawn as a key.
 private final class KeyCap: NSView {
   init(key: String) {
     super.init(frame: .zero)
