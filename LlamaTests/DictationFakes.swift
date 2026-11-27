@@ -1,7 +1,7 @@
 import AVFoundation
 import AppKit
 import Foundation
-import XCTest
+import Testing
 
 @testable import Llama
 
@@ -211,20 +211,22 @@ final class Harness {
   }
 }
 
-extension XCTestCase {
-  @MainActor
-  func waitUntil(
-    timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line,
-    _ condition: () -> Bool
-  ) async {
-    let deadline = Date().addingTimeInterval(timeout)
-    while !condition() {
-      if Date() > deadline {
-        XCTFail("Timed out", file: file, line: line)
-        return
-      }
-      try? await Task.sleep(for: .milliseconds(10))
+/// Waits for `condition`, recording an issue where it was called if it doesn't
+/// come true within `timeout` seconds.
+@MainActor
+func waitUntil(
+  timeout: TimeInterval = 5, fileID: String = #fileID, filePath: String = #filePath,
+  line: Int = #line, column: Int = #column, _ condition: () -> Bool
+) async {
+  let deadline = Date().addingTimeInterval(timeout)
+  while !condition() {
+    if Date() > deadline {
+      Issue.record(
+        "Timed out",
+        sourceLocation: SourceLocation(fileID: fileID, filePath: filePath, line: line, column: column))
+      return
     }
+    try? await Task.sleep(for: .milliseconds(10))
   }
 }
 
