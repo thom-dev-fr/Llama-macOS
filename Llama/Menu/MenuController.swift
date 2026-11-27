@@ -826,9 +826,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     let models = DictationModel.isEngineSupported ? DictationModel.eligible : []
     if let shortcut = UserSettings.dictationShortcut, !models.isEmpty {
       menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
-      menu.addItem(
-        NSMenuItem.viewItem(
-          with: SectionHeaderView(title: "Dictation  \(shortcut.displayString)")))
+      menu.addItem(NSMenuItem.viewItem(with: DictationHeaderView(keys: shortcut.keyCaps)))
       if let caution = DictationController.shared.shortcutCaution {
         menu.addItem(
           NSMenuItem.viewItem(
@@ -836,15 +834,10 @@ final class MenuController: NSObject, NSMenuDelegate {
               text: caution, style: .description,
               onAction: { [weak self] in self?.openSettings(tab: .dictation) })))
       }
-      let selectedId = DictationModel.selected?.id
-      for model in models {
-        let key = ModelIdParser.displayKey(model.id)
-        let showTags = models.filter { ModelIdParser.displayKey($0.id) == key }.count > 1
-        menu.addItem(
-          NSMenuItem.viewItem(
-            with: DictationModelRow(
-              model: model, isSelected: model.id == selectedId, showTags: showTags)))
-      }
+      menu.addItem(
+        DictationModelRow.item(
+          models: models, selectedId: DictationModel.selected?.id,
+          openSettings: { [weak self] in self?.openSettings(tab: .dictation) }))
     }
     if let text = DictationController.shared.lastText {
       menu.addItem(

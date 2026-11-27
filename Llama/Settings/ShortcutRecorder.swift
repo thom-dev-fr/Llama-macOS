@@ -7,13 +7,16 @@ import SwiftUI
 extension GlobalHotkey.Combo {
   /// Human-readable form, e.g. "⌥Space" or "⌃⇧K" -- modifier symbols in the
   /// canonical macOS order (⌃⌥⇧⌘) followed by the key's name.
-  var displayString: String {
-    var symbols = ""
-    if modifiers & controlKey != 0 { symbols += "⌃" }
-    if modifiers & optionKey != 0 { symbols += "⌥" }
-    if modifiers & shiftKey != 0 { symbols += "⇧" }
-    if modifiers & cmdKey != 0 { symbols += "⌘" }
-    return symbols + Self.keyName(for: keyCode)
+  var displayString: String { keyCaps.joined() }
+
+  /// The keys to press, one by one: ["⌥", "Space"].
+  var keyCaps: [String] {
+    var keys: [String] = []
+    if modifiers & controlKey != 0 { keys.append("⌃") }
+    if modifiers & optionKey != 0 { keys.append("⌥") }
+    if modifiers & shiftKey != 0 { keys.append("⇧") }
+    if modifiers & cmdKey != 0 { keys.append("⌘") }
+    return keys + [Self.keyName(for: keyCode)]
   }
 
   /// Builds a combo from an NSEvent keypress, translating AppKit modifier
