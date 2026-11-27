@@ -70,38 +70,29 @@ enum DictationModel {
     }
   }
 
-  /// The longest a recording for `model` can be, and what sets it.
-  struct RecordingLimit: Equatable {
-    let duration: TimeInterval
-    /// Whether it's all the model's context holds, rather than the longest
-    /// it's known to transcribe whole: a larger context makes room for more.
-    let isSetByContext: Bool
+  /// How long the pieces of a dictation sent to `model` are at most: a
+  /// longer one goes in pieces, cut where the user pauses.
+  @MainActor static func pieceLength(for model: Model) -> TimeInterval {
+    // Short of the longest request: llama.cpp can give a model less context
+    // than it's set to, to fit it in memory.
+    max(longestRequest(for: model) * 0.8, 1)
   }
 
-  @MainActor static func recordingLimit(for model: Model) -> RecordingLimit {
-    recordingLimit(
+  @MainActor static func longestRequest(for model: Model) -> TimeInterval {
+    longestRequest(
       for: model, context: model.servedContext,
       vocabulary: takesVocabulary(model) ? UserSettings.dictationVocabulary : [])
   }
 
-  /// How long the pieces of a dictation sent to `model` are at most: a
-  /// longer one goes in pieces, cut where the user pauses. Nil for a Live
-  /// Model, which hears the recording as one: it's held to its limit.
-  @MainActor static func pieceLength(for model: Model) -> TimeInterval? {
-    guard route(for: model) != .live else { return nil }
-    // Short of the limit: llama.cpp can give a model less context than it's
-    // set to, to fit it in memory.
-    return max(recordingLimit(for: model).duration * 0.8, 1)
-  }
-
-  /// What fits in `context` tokens: the instruction, the audio, and all that
-  /// the model may write of it (`Transcriber.maxTokens(for:)`) -- past that,
-  /// the server refuses the request or stops the text short. A Live Model
-  /// writes into the audio's own rows. And no longer than `model` is known to
-  /// transcribe whole, whatever its context.
-  static func recordingLimit(
+  /// The longest recording `model` can take in one request: what fits in
+  /// `context` tokens -- the instruction, the audio, and all that the model
+  /// may write of it (`Transcriber.maxTokens(for:)`); past that, the server
+  /// refuses the request or stops the text short. A Live Model writes into
+  /// the audio's own rows. And no longer than `model` is known to transcribe
+  /// whole, whatever its context.
+  static func longestRequest(
     for model: Model, context: Int, vocabulary: [String]
-  ) -> RecordingLimit {
+  ) -> TimeInterval {
     // The instruction, or a Live Model's rows before the audio, and the
     // vocabulary in it -- about two bytes a token, for names.
     var tokens = 256 + vocabulary.joined(separator: ", ").utf8.count / 2
@@ -111,10 +102,7 @@ enum DictationModel {
       perSecond += Transcriber.writingPerSecond
     }
     let fits = max((Double(context - tokens) / perSecond).rounded(.down), 1)
-    if let longest = longestTranscribed(model), longest < fits {
-      return RecordingLimit(duration: longest, isSetByContext: false)
-    }
-    return RecordingLimit(duration: fits, isSetByContext: true)
+    return min(fits, longestTranscribed(model) ?? fits)
   }
 
   /// The tokens a second of audio takes in `model`'s context, from the

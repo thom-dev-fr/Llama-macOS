@@ -55,6 +55,8 @@ final class FakeSocket {
   let url: URL
   var transcript = "bonjour"
   var failsAtOnce = false
+  /// Whether a commit gets its text.
+  var answersCommit = true
   private(set) var sent: [[String: Any]] = []
   private let incoming: AsyncStream<String>
   private let push: AsyncStream<String>.Continuation
@@ -78,7 +80,7 @@ final class FakeSocket {
         guard let self else { throw URLError(.networkConnectionLost) }
         let event = try JSONSerialization.jsonObject(with: Data(message.utf8)) as! [String: Any]
         sent.append(event)
-        if event["type"] as? String == "input_audio_buffer.commit" {
+        if event["type"] as? String == "input_audio_buffer.commit", answersCommit {
           push.yield(
             #"{"type":"conversation.item.input_audio_transcription.completed","transcript":"\#(transcript)"}"#
           )

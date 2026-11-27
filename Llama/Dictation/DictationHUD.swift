@@ -66,24 +66,13 @@ final class DictationHUDModel {
   /// Microphone levels, from 0 to 1, the last one now.
   var levels: [Float] = []
   var liveText = ""
-  var duration: TimeInterval = 0 {
-    didSet { isLong = limit.isFinite && duration >= min(Self.gaugeStart, limit / 2) }
-  }
-  /// How long the recording may go on, if not for good. The gauge shows from
-  /// a minute in, or halfway through a shorter one.
-  var limit: TimeInterval = .infinity
-  /// Whether the card shows how much of the time is used. Kept apart from
-  /// `duration`, which changes four times a second, so the card's layout is
-  /// only redrawn when this does.
-  private(set) var isLong = false
-  var secondsLeft: Int?
+  var duration: TimeInterval = 0
   var isHandsFree = false
   var shortcut: String?
   var modelName = ""
   var isCancelable = false
 
   static let levelCount = 64
-  private static let gaugeStart: TimeInterval = 60
 
   func append(level: Float) {
     levels.append(level)
@@ -104,15 +93,13 @@ final class DictationHUD {
   private var panel: NSPanel?
   private var hideTask: Task<Void, Never>?
 
-  func showListening(isCancelable: Bool, modelName: String, limit: TimeInterval) {
-    model.limit = limit
+  func showListening(isCancelable: Bool, modelName: String) {
     model.isMicrophoneLive = false
     model.isMicrophoneSlow = false
     model.inputName = nil
     model.levels = []
     model.liveText = ""
     model.duration = 0
-    model.secondsLeft = nil
     model.isHandsFree = false
     model.isCancelable = isCancelable
     model.modelName = modelName
@@ -120,7 +107,6 @@ final class DictationHUD {
   }
 
   func showTranscribing() {
-    model.secondsLeft = nil
     show(.transcribing)
   }
 
@@ -280,12 +266,7 @@ private struct ListeningContent: View {
       LiveLevelMeter(model: model)
       Text(title)
         .fontWeight(.semibold)
-      if let seconds = model.secondsLeft {
-        Text("\(seconds)s left")
-          .fontWeight(.semibold)
-          .monospacedDigit()
-          .foregroundStyle(.red)
-      } else if model.isMicrophoneLive {
+      if model.isMicrophoneLive {
         ElapsedText(model: model)
       }
       Spacer(minLength: 0)
@@ -308,9 +289,7 @@ private struct ListeningContent: View {
       } else {
         TailText(text: Text(model.liveText))
       }
-      if model.isLong {
-        LiveTimeGauge(model: model)
-      } else if model.liveText.isEmpty, let shortcut = model.shortcut {
+      if model.liveText.isEmpty, let shortcut = model.shortcut {
         Text(
           model.isHandsFree
             ? "Press \(shortcut) again to finish" : "Release \(shortcut) to finish"
@@ -349,13 +328,6 @@ private struct ElapsedText: View {
   }
 }
 
-private struct LiveTimeGauge: View {
-  let model: DictationHUDModel
-
-  var body: some View {
-    TimeGauge(share: model.duration / model.limit)
-  }
-}
 
 // MARK: - Transcribing
 
@@ -533,27 +505,6 @@ private struct CardButtonStyle: ButtonStyle {
       )
       .contentShape(RoundedRectangle(cornerRadius: 7))
       .opacity(configuration.isPressed ? 0.7 : 1)
-  }
-}
-
-/// Drawn by hand, for the same reason as `CardButtonStyle`.
-private struct TimeGauge: View {
-  let share: Double
-
-  var body: some View {
-    Capsule()
-      .fill(Color.primary.opacity(0.1))
-      .overlay(alignment: .leading) {
-        GeometryReader { proxy in
-          Capsule()
-            .fill(Color.red)
-            .frame(width: proxy.size.width * min(max(share, 0), 1))
-        }
-      }
-      .frame(height: 4)
-      .accessibilityElement()
-      .accessibilityLabel("Time used")
-      .accessibilityValue(Text(min(max(share, 0), 1), format: .percent.precision(.fractionLength(0))))
   }
 }
 

@@ -74,8 +74,9 @@ final class RealtimeTranscriber {
   }
 
   /// The router loads the model before the first event comes back; what's
-  /// sent meanwhile is transcribed then.
+  /// sent meanwhile is transcribed then. Once only.
   func connect() {
+    guard connecting == nil else { return }
     connecting = Task { [weak self, server] in
       do {
         try await server.waitUntilUp()

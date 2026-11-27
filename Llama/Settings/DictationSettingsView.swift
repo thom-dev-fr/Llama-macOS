@@ -18,9 +18,7 @@ struct DictationSettingsView: View {
       }
 
       Section {
-        ModelSettingRow(
-          models: models, modelId: $modelId, isEngineSupported: isEngineSupported,
-          selected: selected)
+        ModelSettingRow(models: models, modelId: $modelId, isEngineSupported: isEngineSupported)
         if !models.isEmpty { LanguageSettingRow(detectsLanguage: selected?.detectsLanguage ?? false) }
         if selected?.takesVocabulary == true { VocabularySettingRow() }
       }
@@ -46,10 +44,8 @@ struct DictationSettingsView: View {
     .onReceive(NotificationCenter.default.publisher(for: .LBDictationModelDidChange)) { _ in
       modelId = UserSettings.dictationModelId
     }
-    // Also after a model's context changes, which reloads the server.
     .onReceive(NotificationCenter.default.publisher(for: .LBServerStateDidChange)) { _ in
       isEngineSupported = DictationModel.isEngineSupported
-      models = DictationChoice.dictation(DictationModel.eligible)
     }
   }
 }
@@ -62,14 +58,9 @@ struct DictationChoice: Identifiable, Equatable {
   var detectsLanguage = false
   var takesVocabulary = false
   var rewrites = false
-  /// How long a recording can be. Nil for a model that takes a long one in
-  /// pieces.
-  var recordingLimit: DictationModel.RecordingLimit?
-  /// Whether its page in the menu has a context picker.
-  var picksContext = false
 
   /// Named as the menu names them: with their tags where two share a name.
-  @MainActor static func dictation(_ models: [Model]) -> [DictationChoice] {
+  static func dictation(_ models: [Model]) -> [DictationChoice] {
     let counts = Dictionary(models.map { (ModelIdParser.displayKey($0.id), 1) }, uniquingKeysWith: +)
     return models.map { model in
       DictationChoice(
@@ -78,11 +69,7 @@ struct DictationChoice: Identifiable, Equatable {
           model.id, showTags: counts[ModelIdParser.displayKey(model.id), default: 0] > 1),
         detectsLanguage: DictationModel.route(for: model) == .live,
         takesVocabulary: DictationModel.takesVocabulary(model),
-        rewrites: DictationModel.rewrites(model),
-        recordingLimit: DictationModel.pieceLength(for: model) == nil
-          ? DictationModel.recordingLimit(for: model) : nil,
-        picksContext: model.kind == .chat
-          && UserModelOverrides.overriddenCtxSize(for: model.id) == nil)
+        rewrites: DictationModel.rewrites(model))
     }
   }
 
@@ -136,7 +123,6 @@ private struct ModelSettingRow: View {
   let models: [DictationChoice]
   @Binding var modelId: String?
   let isEngineSupported: Bool
-  let selected: DictationChoice?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -174,18 +160,7 @@ private struct ModelSettingRow: View {
     if models.isEmpty {
       return "None of the installed models can be used for dictation. Models that can include LFM3 Audio, Gemma 4 E2B and Voxtral Realtime."
     }
-    let about = "The model that turns your speech into text. Loads when you start dictating."
-    guard let selected else { return about }
-    guard let limit = selected.recordingLimit else {
-      return about + " A long dictation goes to it in pieces, cut where you pause."
-    }
-    let duration = Duration.seconds(limit.duration)
-      .formatted(.units(allowed: [.minutes, .seconds], width: .wide))
-    guard limit.isSetByContext else {
-      return about + " Records up to \(duration), the longest it's known to transcribe whole."
-    }
-    return about + " Records up to \(duration), what fits in its context"
-      + (selected.picksContext ? ": a larger one, on its page in the menu, makes room for more." : ".")
+    return "The model that turns your speech into text. Loads when you start dictating."
   }
 }
 
