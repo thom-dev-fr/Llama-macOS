@@ -2,12 +2,9 @@ import AppKit
 
 /// The menu's Dictation Model, one row whatever the number of models: they're
 /// picked in its submenu, grouped by when they write.
-final class DictationModelRow: ItemView, NSMenuDelegate {
+final class DictationModelRow: ItemView {
   /// Kept here: a menu item holds its target weakly.
   private let picker: DictationModelPicker
-  /// While the submenu is open the mouse is in it, not on this row, which
-  /// stays highlighted as the row a submenu came from does.
-  private var submenuIsOpen = false
 
   init(selected: Model?, showTags: Bool) {
     picker = DictationModelPicker()
@@ -46,8 +43,9 @@ final class DictationModelRow: ItemView, NSMenuDelegate {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  /// The row as a menu item, its submenu listing `models`. Unlike the menu's
-  /// other rows it's enabled: a disabled item doesn't open its submenu.
+  /// The row as a menu item, its submenu listing `models`. While the submenu
+  /// is open the menu keeps this item highlighted, so the row stays lit as
+  /// the row a submenu came from does.
   static func item(
     models: [Model], selectedId: String?, openSettings: @escaping () -> Void
   ) -> NSMenuItem {
@@ -65,10 +63,8 @@ final class DictationModelRow: ItemView, NSMenuDelegate {
       item.target = row.picker
       submenu.addItem(item)
     }
-    submenu.delegate = row
 
-    let item = NSMenuItem()
-    item.view = row
+    let item = NSMenuItem.viewItem(with: row)
     item.submenu = submenu
     return item
   }
@@ -103,20 +99,6 @@ final class DictationModelRow: ItemView, NSMenuDelegate {
     return items
   }
 
-  override func setHighlight(_ highlighted: Bool) {
-    super.setHighlight(highlighted || submenuIsOpen)
-  }
-
-  func menuWillOpen(_ menu: NSMenu) {
-    submenuIsOpen = true
-    setHighlight(true)
-  }
-
-  func menuDidClose(_ menu: NSMenu) {
-    submenuIsOpen = false
-    let mouse = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
-    setHighlight(mouse.map { bounds.contains($0) } ?? false)
-  }
 }
 
 final class DictationModelPicker: NSObject {
