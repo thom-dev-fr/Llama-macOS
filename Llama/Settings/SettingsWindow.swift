@@ -869,32 +869,27 @@ struct SettingsView: View {
       // setting is meaningless to someone who uses the server through the API
       // or a third-party app.
       Section {
-        VStack(alignment: .leading, spacing: 6) {
-          SettingRow(
-            title: "Quick prompt",
-            description: "A keyboard shortcut that opens a prompt window from any app."
-          ) {
-            HStack(spacing: 6) {
-              // Resetting means clearing: no shortcut is the default.
-              if UserSettings.globalInputShortcut != nil {
-                RestoreDefaultButton {
-                  UserSettings.globalInputShortcut = nil
-                  refresh.bump()
-                }
+        SettingRow(
+          title: "Quick prompt",
+          description: "A keyboard shortcut that opens a prompt window from any app.",
+          caution: UserSettings.globalInputShortcut != nil
+            && UserSettings.globalInputShortcut == UserSettings.dictationShortcut
+            ? "Dictation uses this shortcut too, so only one of them works." : nil
+        ) {
+          HStack(spacing: 6) {
+            // Resetting means clearing: no shortcut is the default.
+            if UserSettings.globalInputShortcut != nil {
+              RestoreDefaultButton {
+                UserSettings.globalInputShortcut = nil
+                refresh.bump()
               }
-
-              ShortcutRecorder(
-                combo: binding(
-                  { UserSettings.globalInputShortcut },
-                  { UserSettings.globalInputShortcut = $0 })
-              )
             }
-          }
 
-          if let shortcut = UserSettings.globalInputShortcut,
-            shortcut == UserSettings.dictationShortcut
-          {
-            SettingCaution(text: "Dictation uses this shortcut too, so only one of them works.")
+            ShortcutRecorder(
+              combo: binding(
+                { UserSettings.globalInputShortcut },
+                { UserSettings.globalInputShortcut = $0 })
+            )
           }
         }
       }

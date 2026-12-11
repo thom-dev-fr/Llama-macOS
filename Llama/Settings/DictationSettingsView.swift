@@ -61,12 +61,12 @@ struct DictationChoice: Identifiable, Equatable {
 
   /// Named as the menu names them: with their tags where two share a name.
   static func dictation(_ models: [Model]) -> [DictationChoice] {
-    let counts = Dictionary(models.map { (ModelIdParser.displayKey($0.id), 1) }, uniquingKeysWith: +)
+    let colliding = ModelIdParser.collidingDisplayKeys(in: models.map(\.id))
     return models.map { model in
       DictationChoice(
         id: model.id,
         name: ModelIdParser.plainName(
-          model.id, showTags: counts[ModelIdParser.displayKey(model.id), default: 0] > 1),
+          model.id, showTags: colliding.contains(ModelIdParser.displayKey(model.id))),
         detectsLanguage: DictationModel.route(for: model) == .live,
         takesVocabulary: DictationModel.takesVocabulary(model),
         rewrites: DictationModel.rewrites(model))
@@ -85,22 +85,17 @@ private struct ShortcutSettingRow: View {
   @State private var caution = DictationController.shared.shortcutCaution
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      SettingRow(
-        title: "Shortcut",
-        description: "Hold it while you speak, or tap it to start and again to stop. Esc cancels."
-      ) {
-        HStack(spacing: 6) {
-          // Resetting means clearing: no shortcut is the default.
-          if shortcut != nil {
-            RestoreDefaultButton { shortcut = nil }
-          }
-          ShortcutRecorder(combo: $shortcut)
+    SettingRow(
+      title: "Shortcut",
+      description: "Hold it while you speak, or tap it to start and again to stop. Esc cancels.",
+      caution: caution
+    ) {
+      HStack(spacing: 6) {
+        // Resetting means clearing: no shortcut is the default.
+        if shortcut != nil {
+          RestoreDefaultButton { shortcut = nil }
         }
-      }
-
-      if let caution {
-        SettingCaution(text: caution)
+        ShortcutRecorder(combo: $shortcut)
       }
     }
     .onChange(of: shortcut) { _, newValue in
@@ -125,33 +120,30 @@ private struct ModelSettingRow: View {
   let isEngineSupported: Bool
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      SettingRow(title: "Model", description: description) {
-        if models.isEmpty {
-          Button("Browse models") {
-            NSWorkspace.shared.open(Catalog.browseURL)
-          }
-        } else {
-          Picker("Model", selection: $modelId) {
-            Text("None").tag(String?.none)
-            ForEach(models) { model in
-              Text(model.name).tag(String?.some(model.id))
-            }
-            // Keeps a pick that isn't installed as an entry of its own: without
-            // it the picker would be blank, which reads as unset.
-            if let modelId, !models.contains(where: { $0.id == modelId }) {
-              Text("\(ModelIdParser.plainName(modelId, showTags: true)) (not installed)")
-                .tag(String?.some(modelId))
-            }
-          }
-          .labelsHidden()
-          .fixedSize()
+    SettingRow(
+      title: "Model", description: description,
+      caution: isEngineSupported
+        ? nil : "Dictation needs llama.cpp \(DictationModel.minEngine.tag) or newer."
+    ) {
+      if models.isEmpty {
+        Button("Browse models") {
+          NSWorkspace.shared.open(Catalog.browseURL)
         }
-      }
-
-      if !isEngineSupported {
-        SettingCaution(
-          text: "Dictation needs llama.cpp \(DictationModel.minEngine.tag) or newer.")
+      } else {
+        Picker("Model", selection: $modelId) {
+          Text("None").tag(String?.none)
+          ForEach(models) { model in
+            Text(model.name).tag(String?.some(model.id))
+          }
+          // Keeps a pick that isn't installed as an entry of its own: without
+          // it the picker would be blank, which reads as unset.
+          if let modelId, !models.contains(where: { $0.id == modelId }) {
+            Text("\(ModelIdParser.plainName(modelId, showTags: true)) (not installed)")
+              .tag(String?.some(modelId))
+          }
+        }
+        .labelsHidden()
+        .fixedSize()
       }
     }
   }
@@ -265,32 +257,28 @@ private struct VocabularySettingRow: View {
         }
 
         if rewrites {
-          VStack(alignment: .leading, spacing: 6) {
-            SettingRow(
-              title: "Rewrite with",
-              description: "Another model loads beside the dictation model, if memory allows. Else the one used least recently is unloaded."
-            ) {
-              Picker("Rewrite with", selection: $rewriteModelId) {
-                Text(model.rewrites ? "The dictation model" : "None")
-                  .tag(String?.none)
-                Divider()
-                ForEach(rewriters.filter { $0.id != model.id }) { rewriter in
-                  Text(rewriter.name).tag(String?.some(rewriter.id))
-                }
-                if let rewriteModelId, picked == nil {
-                  Text("\(ModelIdParser.plainName(rewriteModelId, showTags: true)) (not installed)")
-                    .tag(String?.some(rewriteModelId))
-                }
+          SettingRow(
+            title: "Rewrite with",
+            description: "Another model loads beside the dictation model, if memory allows. Else the one used least recently is unloaded.",
+            caution: rewriteModelId == nil && !model.rewrites
+              ? "This dictation model can't rewrite: pick a model to rewrite with." : nil
+          ) {
+            Picker("Rewrite with", selection: $rewriteModelId) {
+              Text(model.rewrites ? "The dictation model" : "None")
+                .tag(String?.none)
+              Divider()
+              ForEach(rewriters.filter { $0.id != model.id }) { rewriter in
+                Text(rewriter.name).tag(String?.some(rewriter.id))
               }
-              .labelsHidden()
-              .fixedSize()
-              .onChange(of: rewriteModelId) { _, newValue in
-                UserSettings.dictationRewriteModelId = newValue
+              if let rewriteModelId, picked == nil {
+                Text("\(ModelIdParser.plainName(rewriteModelId, showTags: true)) (not installed)")
+                  .tag(String?.some(rewriteModelId))
               }
             }
-
-            if rewriteModelId == nil, !model.rewrites {
-              SettingCaution(text: "This dictation model can't rewrite: pick a model to rewrite with.")
+            .labelsHidden()
+            .fixedSize()
+            .onChange(of: rewriteModelId) { _, newValue in
+              UserSettings.dictationRewriteModelId = newValue
             }
           }
 

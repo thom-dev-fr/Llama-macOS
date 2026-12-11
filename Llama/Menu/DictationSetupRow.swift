@@ -33,10 +33,7 @@ final class DictationSetupRow: ItemView {
     contentView.addSubview(stack)
     stack.pinToSuperview()
 
-    NSLayoutConstraint.activate([
-      widthAnchor.constraint(equalToConstant: Layout.menuWidth),
-      heightAnchor.constraint(equalToConstant: 40),
-    ])
+    heightAnchor.constraint(equalToConstant: 40).isActive = true
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel("Dictate in any app")
