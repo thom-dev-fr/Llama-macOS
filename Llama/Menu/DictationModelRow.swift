@@ -31,10 +31,7 @@ final class DictationModelRow: ItemView {
     contentView.addSubview(stack)
     stack.pinToSuperview()
 
-    NSLayoutConstraint.activate([
-      widthAnchor.constraint(equalToConstant: Layout.menuWidth),
-      heightAnchor.constraint(equalToConstant: 28),
-    ])
+    heightAnchor.constraint(equalToConstant: 28).isActive = true
     setAccessibilityElement(true)
     setAccessibilityRole(.popUpButton)
     setAccessibilityLabel("Dictation Model")
@@ -49,10 +46,8 @@ final class DictationModelRow: ItemView {
   static func item(
     models: [Model], selectedId: String?, openSettings: @escaping () -> Void
   ) -> NSMenuItem {
-    let showTags = { (model: Model) in
-      let key = ModelIdParser.displayKey(model.id)
-      return models.filter { ModelIdParser.displayKey($0.id) == key }.count > 1
-    }
+    let colliding = ModelIdParser.collidingDisplayKeys(in: models.map(\.id))
+    let showTags = { (model: Model) in colliding.contains(ModelIdParser.displayKey(model.id)) }
     let selected = models.first { $0.id == selectedId }
     let row = DictationModelRow(selected: selected, showTags: selected.map(showTags) ?? false)
     row.picker.openSettings = openSettings
@@ -132,7 +127,6 @@ final class DictationHeaderView: ItemView {
     contentView.addSubview(stack)
     stack.pinToSuperview()
 
-    widthAnchor.constraint(equalToConstant: Layout.menuWidth).isActive = true
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel("Dictation, \(keys.joined())")

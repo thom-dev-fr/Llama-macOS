@@ -61,10 +61,7 @@ final class LastDictationView: ItemView {
       top: 2, leading: Layout.outerHorizontalPadding + 5,
       trailing: Layout.outerHorizontalPadding + 5, bottom: 2)
 
-    NSLayoutConstraint.activate([
-      widthAnchor.constraint(equalToConstant: Layout.menuWidth),
-      buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
-    ])
+    buttons.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
