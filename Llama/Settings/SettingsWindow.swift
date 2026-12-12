@@ -246,7 +246,7 @@ struct SettingCaution: View {
 /// Centralizes the reset affordance's glyph, styling, and tooltip so they
 /// stay consistent across rows; call sites supply only the reset action and
 /// decide when to show it (typically only when a custom value is set).
-private struct RestoreDefaultButton: View {
+struct RestoreDefaultButton: View {
   let action: () -> Void
 
   var body: some View {
@@ -264,6 +264,7 @@ enum SettingsTab: CaseIterable, Identifiable {
   case general
   case network
   case chat
+  case dictation
   case aliases
   case advanced
 
@@ -278,9 +279,9 @@ enum SettingsTab: CaseIterable, Identifiable {
   /// Aliases row) does nothing.
   static var allCases: [SettingsTab] {
     #if DEBUG
-      [.general, .network, .chat, .aliases, .advanced]
+      [.general, .network, .chat, .dictation, .aliases, .advanced]
     #else
-      [.general, .network, .chat, .advanced]
+      [.general, .network, .chat, .dictation, .advanced]
     #endif
   }
 
@@ -300,6 +301,7 @@ enum SettingsTab: CaseIterable, Identifiable {
     case .general: "General"
     case .network: "Network"
     case .chat: "Chat"
+    case .dictation: "Dictation"
     case .aliases: "Aliases"
     case .advanced: "Advanced"
     }
@@ -310,6 +312,7 @@ enum SettingsTab: CaseIterable, Identifiable {
     case .general: "gearshape"
     case .network: "network"
     case .chat: "bubble"
+    case .dictation: "mic"
     case .aliases: "tag"
     case .advanced: "slider.horizontal.3"
     }
@@ -552,6 +555,7 @@ struct SettingsView: View {
     case .general: generalForm
     case .network: networkForm
     case .chat: chatForm
+    case .dictation: DictationSettingsView()
     case .aliases: AliasesSettingsView(refresh: refresh)
     case .advanced: advancedForm
     }
@@ -867,7 +871,10 @@ struct SettingsView: View {
       Section {
         SettingRow(
           title: "Quick prompt",
-          description: "A keyboard shortcut that opens a prompt window from any app."
+          description: "A keyboard shortcut that opens a prompt window from any app.",
+          caution: UserSettings.globalInputShortcut != nil
+            && UserSettings.globalInputShortcut == UserSettings.dictationShortcut
+            ? "Dictation uses this shortcut too, so only one of them works." : nil
         ) {
           HStack(spacing: 6) {
             // Resetting means clearing: no shortcut is the default.

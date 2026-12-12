@@ -51,6 +51,12 @@ struct Model: Identifiable, Codable {
   /// read a file it hasn't downloaded, and carries the sidecar in `mmprojUrl`
   /// instead. Read it through `hasVisionSupport` / `hasAudioInput`.
   let scannedMediaInputs: MediaInputs?
+  /// The projector's audio encoder type (`lfm3a`, `voxtral_rt`, ...), read from
+  /// its header by the cache scan. Nil when the model takes no audio, and for
+  /// download placeholders. Unlike `hasAudioInput` it says which model family
+  /// is listening, which decides what dictation can ask of it (see
+  /// `DictationModel`).
+  let scannedAudioProjector: String?
   /// What the model does, which decides how it's served and offered: a chat
   /// model generates text; a decision model scores the options of typed
   /// questions through `/v1/systemone`; an embedding model turns input into
@@ -72,6 +78,7 @@ struct Model: Identifiable, Codable {
     draftUrl: URL? = nil,
     scannedDraftHead: DraftHead? = nil,
     scannedMediaInputs: MediaInputs? = nil,
+    scannedAudioProjector: String? = nil,
     kind: ModelKind = .chat
   ) {
     self.id = id
@@ -85,6 +92,7 @@ struct Model: Identifiable, Codable {
     self.draftUrl = draftUrl
     self.scannedDraftHead = scannedDraftHead
     self.scannedMediaInputs = scannedMediaInputs
+    self.scannedAudioProjector = scannedAudioProjector
     self.kind = kind
   }
 
@@ -112,6 +120,7 @@ struct Model: Identifiable, Codable {
       ?? legacy.decodeIfPresent(URL.self, forKey: .mtpUrl)
     scannedDraftHead = try c.decodeIfPresent(DraftHead.self, forKey: .scannedDraftHead)
     scannedMediaInputs = try c.decodeIfPresent(MediaInputs.self, forKey: .scannedMediaInputs)
+    scannedAudioProjector = try c.decodeIfPresent(String.self, forKey: .scannedAudioProjector)
     kind = try c.decodeIfPresent(ModelKind.self, forKey: .kind) ?? .chat
   }
 

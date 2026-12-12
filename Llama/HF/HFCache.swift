@@ -875,6 +875,7 @@ enum HFCache {
       scannedMediaInputs: mmprojFile.map { _ in
         projector?.projectorInputs ?? Model.MediaInputs(image: true, audio: false)
       },
+      scannedAudioProjector: audioProjector,
       kind: kind
     )
 

@@ -31,6 +31,19 @@ enum Catalog {
   /// catalog is environment-agnostic; only the install deeplink scheme differs.
   static let endpoint = URL(string: "https://llama.app/v1/catalog.json")!
 
+  /// Web catalog the Discover "Browse models" link points at — more models live
+  /// here. Matches the empty-state browse link.
+  ///
+  /// `ref` marks the visit as coming from the app. A link opened from a native
+  /// app carries no referrer, so without it these arrivals are indistinguishable
+  /// from people typing the address in. Analytics reads `ref` as the traffic
+  /// source with no setup on the site.
+  ///
+  /// Named per platform, not per app: a Windows build wants its own value, and
+  /// renaming this one later would split the series where it's most worth
+  /// comparing.
+  static let browseURL = URL(string: "https://llama.app/models?ref=llama-macos")!
+
   // MARK: - Wire format
   //
   // Mirrors the catalog's published shape: family → size → build. Only the

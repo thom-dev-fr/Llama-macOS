@@ -843,6 +843,19 @@ class LlamaServer {
     state == .loading
   }
 
+  /// Whether what answers on the port is the server launched here: it has
+  /// answered since this launch, and the process is still alive. `.running`
+  /// alone only says that something answered.
+  var isManagedServerRunning: Bool {
+    state == .running && activeProcess?.isRunning == true
+  }
+
+  func startIfStopped() {
+    if !isRunning && !isLoading {
+      start()
+    }
+  }
+
   /// Checks if the specified model is currently active
   func isActive(model: Model) -> Bool {
     return modelStatuses[model.id] == .loaded
@@ -862,9 +875,7 @@ class LlamaServer {
   /// Switch the active model in the UI. In Router Mode, this doesn't restart the server,
   /// but updates what Llama considers the "current" model.
   func loadModel(_ model: Model) {
-    if !isRunning && !isLoading {
-      start()
-    }
+    startIfStopped()
 
     // Remember this as the user's last deliberately-run model, so the
     // global-input capture panel has a sticky target even when nothing is
@@ -886,6 +897,19 @@ class LlamaServer {
     }
 
     Self.logger.info("Requested active model: \(model.displayName)")
+  }
+
+  /// Starts loading a model ahead of a request the app is about to send, if it
+  /// isn't loaded already. Unlike `loadModel` this doesn't make it the last
+  /// used model -- that's the user's chat pick, and nobody picked this one to
+  /// chat with. A load that can't be started is left to the request itself,
+  /// which loads on demand.
+  func prepareModel(id: String) {
+    startIfStopped()
+    guard !activeModelIds.contains(id) else { return }
+    Task {
+      _ = await api.loadModel(id: id)
+    }
   }
 
   /// Deselects the current model in the UI.

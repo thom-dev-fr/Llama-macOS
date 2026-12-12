@@ -12,4 +12,8 @@ extension Notification.Name {
   /// Posted when the app-owned CLI install state changes (idle/installing/failed),
   /// so the menu can surface a "setting up…" banner or a retry affordance.
   static let LBCLIInstallStateDidChange = Notification.Name("LBCLIInstallStateDidChange")
+  /// Posted once the dictation shortcut has been registered again, or failed to
+  /// be: whether it works can change without its setting changing.
+  static let LBDictationShortcutRegistrationDidChange = Notification.Name(
+    "LBDictationShortcutRegistrationDidChange")
 }
