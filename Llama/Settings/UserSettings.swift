@@ -230,7 +230,11 @@ enum UserSettings {
   /// read it through `DictationModel.selected`.
   static var dictationModelId: String? {
     get { defaults.string(forKey: Keys.dictationModelId) }
-    set { defaults.set(newValue, forKey: Keys.dictationModelId) }
+    set {
+      guard newValue != dictationModelId else { return }
+      defaults.set(newValue, forKey: Keys.dictationModelId)
+      NotificationCenter.default.post(name: .LBDictationModelDidChange, object: nil)
+    }
   }
 
   /// The language the user dictates in, as an ISO 639-1 code, or `nil` to let

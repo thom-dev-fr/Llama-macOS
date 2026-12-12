@@ -356,6 +356,8 @@ final class MenuController: NSObject, NSMenuDelegate {
     menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
     menu.addItem(NSMenuItem.viewItem(with: BrowseModelsRow(url: Catalog.browseURL)))
 
+    addDictationSection(to: menu)
+
     addFooter(to: menu)
 
     // Snapshot the membership this build reflects, so the downloads observer can
@@ -435,6 +437,9 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     // User settings changed - rebuild menu
     observe(.LBUserSettingsDidChange, rebuildMenu: true)
+    observe(.LBDictationModelDidChange, rebuildMenu: true)
+    // A dictation ending while the menu is open: its card shows the new text.
+    observe(.LBLastDictationDidChange, rebuildMenu: true)
 
     // Download finished - flag it with a checkmark badge (unless the user is
     // already watching the open menu, in which case they've seen it live).
@@ -810,6 +815,45 @@ final class MenuController: NSObject, NSMenuDelegate {
     ) { [weak self] in
       self?.actionHandler.delete(model: model)
     }))
+  }
+
+  // MARK: - Dictation Section
+
+  /// The choice of Dictation Model, and the last text dictated. Until
+  /// dictation has been set up, a row that leads to its Settings in their
+  /// place: one row, as most people who have a model for it don't dictate.
+  private func addDictationSection(to menu: NSMenu) {
+    let engineSupported = DictationModel.isEngineSupported
+    let models = engineSupported ? DictationModel.eligible : []
+    let shortcut = UserSettings.dictationShortcut
+    menu.addItem(NSMenuItem.viewItem(with: SeparatorView()))
+    if let shortcut, !models.isEmpty {
+      menu.addItem(NSMenuItem.viewItem(with: DictationHeaderView(keys: shortcut.keyCaps)))
+      if let caution = DictationController.shared.shortcutCaution {
+        menu.addItem(
+          NSMenuItem.viewItem(
+            with: TextItemView(
+              text: caution, style: .description,
+              onAction: { [weak self] in self?.openSettings(tab: .dictation) })))
+      }
+      menu.addItem(
+        DictationModelRow.item(
+          models: models, selectedId: DictationModel.selected?.id,
+          openSettings: { [weak self] in self?.openSettings(tab: .dictation) }))
+    } else {
+      let subtitle = DictationSetupRow.subtitle(
+        engineSupported: engineSupported, hasShortcut: shortcut != nil, hasModel: !models.isEmpty)
+      menu.addItem(
+        NSMenuItem.viewItem(
+          with: DictationSetupRow(subtitle: subtitle) { [weak self] in
+            self?.openSettings(tab: .dictation)
+          }))
+    }
+    if let text = DictationController.shared.lastText {
+      menu.addItem(
+        NSMenuItem.viewItem(
+          with: LastDictationView(text: text) { DictationController.shared.insertAgain($0) }))
+    }
   }
 
   // MARK: - Discover Section

@@ -68,6 +68,12 @@ final class DictationController {
   private var pending: Recording?
   private var accessWait: Task<Void, Never>?
 
+  /// The text of the last dictation, for when it was pasted where nothing takes
+  /// text -- which can't be told from here. In memory only, until the next one.
+  private(set) var lastText: String? {
+    didSet { NotificationCenter.default.post(name: .LBLastDictationDidChange, object: self) }
+  }
+
   init(
     server: DictationServer, recorder: AudioRecorder, pickModel: @escaping () -> Model?,
     inserter: TextInserter
@@ -451,7 +457,8 @@ final class DictationController {
 
   /// The last pieces of a dictation, once the user is done -- or all of it
   /// again, for a retry: the text of every piece, or nil once a failure is
-  /// shown. What's still to transcribe is kept for a retry then.
+  /// shown. What's still to transcribe is kept for a retry then, and what
+  /// was transcribed goes to the menu, so that nothing said is lost.
   private func textInPieces(
     of pieces: [Recording], with model: Model, isRetry: Bool
   ) async -> String? {
@@ -462,6 +469,7 @@ final class DictationController {
     guard !Task.isCancelled else { return nil }
     let text = piecesText.joined(separator: " ")
     guard let error = pieceFailure else { return text }
+    if !text.isEmpty { lastText = text }
     let rest = Recording(samples: waitingPieces.flatMap(\.samples))
     waitingPieces = []
     fail(Self.message(for: error), recording: rest, model: model)
@@ -522,12 +530,21 @@ final class DictationController {
       showNothingHeard()
       return
     }
+    lastText = text
     hideHUD()
     insert(text)
   }
 
+  /// The dictation the menu showed, not `lastText`: another may have ended since.
+  func insertAgain(_ text: String) {
+    insert(text)
+  }
+
   private func insert(_ text: String) {
-    switch inserter.insert(text) {
+    let outcome = inserter.insert(text)
+    // From the menu, a dictation may be under way: what it shows matters more.
+    guard case .idle = state else { return }
+    switch outcome {
     case .pasted:
       break
     case .pastedOverClipboard:
@@ -556,7 +573,7 @@ final class DictationController {
           ]),
         for: .seconds(12))
     case .clipboardKept:
-      // Until answered: the text is only on the card.
+      // Until answered: the text is only on the card, and in the menu.
       hud.show(
         .init(
           symbol: .warning, title: "Not pasted",

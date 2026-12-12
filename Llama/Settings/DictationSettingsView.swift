@@ -31,6 +31,9 @@ struct DictationSettingsView: View {
     .onReceive(NotificationCenter.default.publisher(for: .LBModelDownloadedListDidChange)) { _ in
       models = DictationChoice.dictation(DictationModel.eligible)
     }
+    .onReceive(NotificationCenter.default.publisher(for: .LBDictationModelDidChange)) { _ in
+      modelId = UserSettings.dictationModelId
+    }
     .onReceive(NotificationCenter.default.publisher(for: .LBServerStateDidChange)) { _ in
       isEngineSupported = DictationModel.isEngineSupported
     }
@@ -43,7 +46,7 @@ struct DictationChoice: Identifiable, Equatable {
   let id: String
   let name: String
 
-  /// With their tags where two share a name.
+  /// Named as the menu names them: with their tags where two share a name.
   static func dictation(_ models: [Model]) -> [DictationChoice] {
     let colliding = ModelIdParser.collidingDisplayKeys(in: models.map(\.id))
     return models.map { model in
