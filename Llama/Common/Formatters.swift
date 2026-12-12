@@ -326,10 +326,10 @@ extension Format {
       result.append(NSAttributedString(string: " "))
       result.append(chip(draftHead.label, style: .rounded, nameFont: font))
     }
-    // Decision and embedding models can't chat, so the row says what they are
-    // up front -- otherwise one looks like any other small model and the
-    // missing Chat action reads as a bug. Same chip treatment as the draft
-    // head: a fact about the weights, sitting with the other metadata.
+    // Decision, embedding and transcription models can't chat, so the row says
+    // what they are up front -- otherwise one looks like any other small model
+    // and the missing Chat action reads as a bug. Same chip treatment as the
+    // draft head: a fact about the weights, sitting with the other metadata.
     if let kindLabel = kind.chipLabel {
       result.append(NSAttributedString(string: " "))
       result.append(chip(kindLabel, style: .rounded, nameFont: font))

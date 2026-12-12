@@ -54,7 +54,8 @@ struct Model: Identifiable, Codable {
   /// What the model does, which decides how it's served and offered: a chat
   /// model generates text; a decision model scores the options of typed
   /// questions through `/v1/systemone`; an embedding model turns input into
-  /// vectors through `/v1/embeddings`. Read from the GGUF header by the cache
+  /// vectors through `/v1/embeddings`; a transcription model turns speech into
+  /// text as it's spoken, through `/v1/realtime`. Read from the GGUF header by the cache
   /// scan (see `GGUFMetadata.kind`); the deeplink path can't know it before the
   /// file is on disk, so it leaves this `.chat`.
   let kind: ModelKind
@@ -246,6 +247,7 @@ enum ModelKind: String, Codable {
   case chat
   case decision
   case embedding
+  case transcription
 
   /// The row chip for a model that can't chat; nil for chat models, which are
   /// the default and need no label.
@@ -254,6 +256,7 @@ enum ModelKind: String, Codable {
     case .chat: nil
     case .decision: "Decision"
     case .embedding: "Embedding"
+    case .transcription: "Transcription"
     }
   }
 }
