@@ -7,6 +7,7 @@ import SwiftUI
 struct DictationSettingsView: View {
   @State private var modelId = UserSettings.dictationModelId
   @State private var models = DictationChoice.dictation(DictationModel.eligible)
+  @State private var rewriters = DictationChoice.rewriters(DictationModel.rewriters)
   @State private var isEngineSupported = DictationModel.isEngineSupported
 
   var body: some View {
@@ -22,6 +23,12 @@ struct DictationSettingsView: View {
         if selected?.takesVocabulary == true { VocabularySettingRow() }
       }
 
+      #if DEBUG
+        if let selected {
+          RewriteSettingsSection(model: selected, rewriters: rewriters)
+        }
+      #endif
+
       PermissionsSettingsSection()
     }
     .formStyle(.grouped)
@@ -32,6 +39,7 @@ struct DictationSettingsView: View {
     // usable), and both change what can be picked.
     .onReceive(NotificationCenter.default.publisher(for: .LBModelDownloadedListDidChange)) { _ in
       models = DictationChoice.dictation(DictationModel.eligible)
+      rewriters = DictationChoice.rewriters(DictationModel.rewriters)
     }
     .onReceive(NotificationCenter.default.publisher(for: .LBDictationModelDidChange)) { _ in
       modelId = UserSettings.dictationModelId
@@ -49,6 +57,7 @@ struct DictationChoice: Identifiable, Equatable {
   let name: String
   var detectsLanguage = false
   var takesVocabulary = false
+  var rewrites = false
 
   /// Named as the menu names them: with their tags where two share a name.
   static func dictation(_ models: [Model]) -> [DictationChoice] {
@@ -59,8 +68,13 @@ struct DictationChoice: Identifiable, Equatable {
         name: ModelIdParser.plainName(
           model.id, showTags: colliding.contains(ModelIdParser.displayKey(model.id))),
         detectsLanguage: DictationModel.route(for: model) == .live,
-        takesVocabulary: DictationModel.takesVocabulary(model))
+        takesVocabulary: DictationModel.takesVocabulary(model),
+        rewrites: DictationModel.rewrites(model))
     }
+  }
+
+  static func rewriters(_ models: [Model]) -> [DictationChoice] {
+    models.map { DictationChoice(id: $0.id, name: ModelIdParser.plainName($0.id, showTags: false)) }
   }
 }
 
@@ -215,6 +229,109 @@ private struct VocabularySettingRow: View {
     }
   }
 }
+
+// MARK: - Rewrite
+
+#if DEBUG
+  /// Held back from release builds -- see `UserSettings.dictationRewrites`.
+  private struct RewriteSettingsSection: View {
+    let model: DictationChoice
+    let rewriters: [DictationChoice]
+    @State private var rewrites = UserSettings.dictationRewrites
+    @State private var rewriteModelId = UserSettings.dictationRewriteModelId
+    @State private var preloadsRewriter = UserSettings.dictationPreloadsRewriter
+
+    var body: some View {
+      let picked = rewriters.first { $0.id == rewriteModelId }
+      Section {
+        SettingRow(
+          title: "Rewrite",
+          description: "Cleans up what you said: drops hesitations, keeps only your corrections. Takes about as long again."
+        ) {
+          Toggle("Rewrite", isOn: $rewrites)
+            .labelsHidden()
+            .tint(.orange)
+            .onChange(of: rewrites) { _, newValue in
+              UserSettings.dictationRewrites = newValue
+            }
+        }
+
+        if rewrites {
+          SettingRow(
+            title: "Rewrite with",
+            description: "Another model loads beside the dictation model, if memory allows. Else the one used least recently is unloaded.",
+            caution: rewriteModelId == nil && !model.rewrites
+              ? "This dictation model can't rewrite: pick a model to rewrite with." : nil
+          ) {
+            Picker("Rewrite with", selection: $rewriteModelId) {
+              Text(model.rewrites ? "The dictation model" : "None")
+                .tag(String?.none)
+              Divider()
+              ForEach(rewriters.filter { $0.id != model.id }) { rewriter in
+                Text(rewriter.name).tag(String?.some(rewriter.id))
+              }
+              if let rewriteModelId, picked == nil {
+                Text("\(ModelIdParser.plainName(rewriteModelId, showTags: true)) (not installed)")
+                  .tag(String?.some(rewriteModelId))
+              }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .onChange(of: rewriteModelId) { _, newValue in
+              UserSettings.dictationRewriteModelId = newValue
+            }
+          }
+
+          if let picked, picked.id != model.id {
+            SettingRow(
+              title: "Load it when you start",
+              description: "Saves the wait for it at the end, but holds its memory from the start of each dictation."
+            ) {
+              Toggle("Load it when you start", isOn: $preloadsRewriter)
+                .labelsHidden()
+                .onChange(of: preloadsRewriter) { _, newValue in
+                  UserSettings.dictationPreloadsRewriter = newValue
+                }
+            }
+          }
+
+          RewriteInstructionsRow()
+        }
+      }
+    }
+  }
+
+  /// Its own view, as it changes with every key typed.
+  private struct RewriteInstructionsRow: View {
+    @State private var prompt = UserSettings.dictationRewritePrompt ?? Rewriter.defaultInstructions
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text("Instructions")
+          Spacer()
+          if prompt != Rewriter.defaultInstructions {
+            RestoreDefaultButton { prompt = Rewriter.defaultInstructions }
+          }
+        }
+        TextEditor(text: $prompt)
+          .font(.system(size: 12))
+          .frame(height: 80)
+          .accessibilityLabel("Instructions")
+          .onChange(of: prompt) { _, newValue in
+            let isDefault =
+              newValue == Rewriter.defaultInstructions
+              || newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            UserSettings.dictationRewritePrompt = isDefault ? nil : newValue
+          }
+
+        if prompt != Rewriter.defaultInstructions {
+          SettingCaution(text: "With your own instructions, the result isn't checked against what you said.")
+        }
+      }
+    }
+  }
+#endif
 
 // MARK: - Permissions
 

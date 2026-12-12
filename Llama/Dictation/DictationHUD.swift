@@ -13,6 +13,7 @@ final class DictationHUDModel {
   enum Step {
     case loadingModel
     case transcribing
+    case rewriting
     /// The last words, the text before them already shown.
     case finishing
 
@@ -20,6 +21,7 @@ final class DictationHUDModel {
       switch self {
       case .loadingModel: "Loading model"
       case .transcribing: "Transcribing"
+      case .rewriting: "Rewriting"
       case .finishing: "Finishing"
       }
     }

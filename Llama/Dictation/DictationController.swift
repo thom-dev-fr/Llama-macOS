@@ -70,7 +70,7 @@ final class DictationController {
   private var transcription: Task<Void, Never>?
   /// The recording being transcribed. Kept for a retry until its text is
   /// there, then let go: it's what a dictation holds the most of -- millions
-  /// of samples for a long one.
+  /// of samples for a long one -- and a Rewrite can take seconds more.
   private var pending: Recording?
   private var session: RealtimeTranscriber?
   private var accessWait: Task<Void, Never>?
@@ -222,7 +222,15 @@ final class DictationController {
     ticker = timer
 
     // Recording doesn't wait for the model: it loads while the user speaks.
+    // So does the one that rewrites, if the user wants it: the router keeps it
+    // beside it while memory allows, and else unloads the least recently used
+    // to fit. Without it, it loads once the Transcription is there.
     server.prepare(model.id)
+    if UserSettings.dictationRewrites, UserSettings.dictationPreloadsRewriter,
+      let rewriter = DictationModel.rewriter(for: model), rewriter.id != model.id
+    {
+      server.prepare(rewriter.id)
+    }
     sessionRequest = Self.sessionRequest(for: model)
     session = sessionRequest.map { startSession(with: model, request: $0) }
   }
@@ -395,11 +403,20 @@ final class DictationController {
     {
       text = ""
     }
+    if !text.isEmpty, UserSettings.dictationRewrites,
+      let rewriter = DictationModel.rewriter(for: model)
+    {
+      hud.model.step = .rewriting
+      text = await Rewriter.rewrite(
+        text, modelId: rewriter.id, instructions: UserSettings.dictationRewritePrompt,
+        server: server)
+      guard !Task.isCancelled else { return }
+    }
     deliver(text)
   }
 
   /// Nil when there's nothing to go on with, the failure already shown. The
-  /// recording is only held here, so it's let go once there's text.
+  /// recording is only held here, so it's let go before a Rewrite.
   private func transcription(with model: Model, isRetry: Bool) async -> String? {
     // The pieces cut while recording go first.
     await drainPieces()
