@@ -912,10 +912,11 @@ class LlamaServer {
   private func startStatusPolling() {
     stopStatusPolling()
 
+    let generation = startGeneration
     healthCheckTask = Task {
       // Poll /models to detect status.
       while !Task.isCancelled {
-        await checkStatus()
+        await checkStatus(generation: generation)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
       }
     }
@@ -926,7 +927,9 @@ class LlamaServer {
     healthCheckTask = nil
   }
 
-  private func checkStatus() async {
+  /// `generation` is the launch the polling is for: an answer that comes back
+  /// after a restart or a stop is from a server that's gone.
+  private func checkStatus(generation: Int) async {
     guard let newStatuses = await api.fetchModelStatuses() else { return }
 
     // If the server reports a model as sleeping (idle timeout reached), unload it
@@ -936,6 +939,7 @@ class LlamaServer {
       _ = await api.unloadModel(id: sleepingModelId)
     }
 
+    guard generation == startGeneration else { return }
     if state == .loading {
       state = .running
     }
