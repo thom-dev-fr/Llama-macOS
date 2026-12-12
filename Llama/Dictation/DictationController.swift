@@ -235,7 +235,9 @@ final class DictationController {
       .live
     case .prompted where DictationModel.hearsWhileRecording(model):
       .prompted(
-        instruction: Transcriber.instruction(language: UserSettings.dictationLanguage))
+        instruction: Transcriber.instruction(
+          language: UserSettings.dictationLanguage,
+          vocabulary: UserSettings.dictationVocabulary))
     case .batch where DictationModel.hearsWhileRecording(model):
       .transcription(language: UserSettings.dictationLanguage)
     case .prompted, .batch, nil:
@@ -386,8 +388,13 @@ final class DictationController {
   // MARK: - Text
 
   private func transcribe(with model: Model, isRetry: Bool = false) async {
-    guard let text = await transcription(with: model, isRetry: isRetry) else { return }
+    guard var text = await transcription(with: model, isRetry: isRetry) else { return }
     pending = nil
+    if DictationModel.takesVocabulary(model),
+      Transcriber.isVocabularyEcho(text, vocabulary: UserSettings.dictationVocabulary)
+    {
+      text = ""
+    }
     deliver(text)
   }
 
@@ -452,12 +459,13 @@ final class DictationController {
       return try await heardText(of: speech, session: session) {
         try await Transcriber.transcribeByPrompt(
           speech, modelId: model.id, language: UserSettings.dictationLanguage,
-          server: self.server)
+          vocabulary: UserSettings.dictationVocabulary, server: self.server)
       }
     case .batch, nil:
       return try await heardText(of: speech, session: session) {
         try await Transcriber.transcribe(
           speech, modelId: model.id, language: UserSettings.dictationLanguage,
+          vocabulary: DictationModel.takesVocabulary(model) ? UserSettings.dictationVocabulary : [],
           server: self.server)
       }
     }
@@ -601,8 +609,14 @@ final class DictationController {
       return ""
     }
     do {
-      return try await text(of: speech, with: model, session: session)
+      let text = try await text(of: speech, with: model, session: session)
         .trimmingCharacters(in: .whitespacesAndNewlines)
+      if DictationModel.takesVocabulary(model),
+        Transcriber.isVocabularyEcho(text, vocabulary: UserSettings.dictationVocabulary)
+      {
+        return ""
+      }
+      return text
     } catch let error where splits > 0 && Transcriber.ServerError.isTooLong(error) {
       try Task.checkCancellation()
       logger.info("A piece was too long for the model, sending it in two")

@@ -79,7 +79,9 @@ enum DictationModel {
   }
 
   @MainActor static func longestRequest(for model: Model) -> TimeInterval {
-    longestRequest(for: model, context: model.servedContext)
+    longestRequest(
+      for: model, context: model.servedContext,
+      vocabulary: takesVocabulary(model) ? UserSettings.dictationVocabulary : [])
   }
 
   /// The longest recording `model` can take in one request: what fits in
@@ -88,9 +90,12 @@ enum DictationModel {
   /// refuses the request or stops the text short. A Live Model writes into
   /// the audio's own rows. And no longer than `model` is known to transcribe
   /// whole, whatever its context.
-  static func longestRequest(for model: Model, context: Int) -> TimeInterval {
-    // The instruction, or a Live Model's rows before the audio.
-    var tokens = 256
+  static func longestRequest(
+    for model: Model, context: Int, vocabulary: [String]
+  ) -> TimeInterval {
+    // The instruction, or a Live Model's rows before the audio, and the
+    // vocabulary in it -- about two bytes a token, for names.
+    var tokens = 256 + vocabulary.joined(separator: ", ").utf8.count / 2
     var perSecond = audioTokensPerSecond(model)
     if route(for: model) != .live {
       tokens += Transcriber.writingAllowance
@@ -131,6 +136,20 @@ enum DictationModel {
     // Trained on 4k tokens: its context ends soon after.
     case "granite_speech": 180
     default: nil
+    }
+  }
+
+  /// Whether `model` can be given a vocabulary: those that spell more of its
+  /// words right with it, and don't write it out over speech. LFM3 takes one,
+  /// but writes it out at the start of the text. Over silence, all those tried
+  /// write it out (see `Transcriber.isVocabularyEcho`).
+  static func takesVocabulary(_ model: Model) -> Bool {
+    switch route(for: model) {
+    case .prompted: true
+    // Spelled right with one: Qwen3-ASR 37 rare words out of 42 instead of 22,
+    // Granite Speech 24 instead of 7.
+    case .batch: ["qwen3a", "granite_speech"].contains(model.scannedAudioProjector)
+    case .live, nil: false
     }
   }
 

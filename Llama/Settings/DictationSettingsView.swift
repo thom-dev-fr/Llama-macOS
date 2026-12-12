@@ -19,6 +19,7 @@ struct DictationSettingsView: View {
       Section {
         ModelSettingRow(models: models, modelId: $modelId, isEngineSupported: isEngineSupported)
         if !models.isEmpty { LanguageSettingRow(detectsLanguage: selected?.detectsLanguage ?? false) }
+        if selected?.takesVocabulary == true { VocabularySettingRow() }
       }
 
       PermissionsSettingsSection()
@@ -47,6 +48,7 @@ struct DictationChoice: Identifiable, Equatable {
   let id: String
   let name: String
   var detectsLanguage = false
+  var takesVocabulary = false
 
   /// Named as the menu names them: with their tags where two share a name.
   static func dictation(_ models: [Model]) -> [DictationChoice] {
@@ -56,7 +58,8 @@ struct DictationChoice: Identifiable, Equatable {
         id: model.id,
         name: ModelIdParser.plainName(
           model.id, showTags: colliding.contains(ModelIdParser.displayKey(model.id))),
-        detectsLanguage: DictationModel.route(for: model) == .live)
+        detectsLanguage: DictationModel.route(for: model) == .live,
+        takesVocabulary: DictationModel.takesVocabulary(model))
     }
   }
 }
@@ -180,6 +183,35 @@ private struct LanguageSettingRow: View {
       .onChange(of: language) { _, newValue in
         UserSettings.dictationLanguage = newValue
       }
+    }
+  }
+}
+
+// MARK: - Vocabulary
+
+/// Shown only for a model that takes one, unlike the language: that one can
+/// look ignored, while nobody misses a setting they never filled in.
+private struct VocabularySettingRow: View {
+  @State private var vocabulary = UserSettings.dictationVocabulary.joined(separator: ", ")
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      SettingRow(
+        title: "Vocabulary",
+        description: "Names and terms to spell right, separated by commas."
+      ) { EmptyView() }
+
+      TextField("Vocabulary", text: $vocabulary, prompt: Text("Hugging Face, Qwen3"), axis: .vertical)
+        .labelsHidden()
+        .lineLimit(2...5)
+        .textFieldStyle(.roundedBorder)
+        .onChange(of: vocabulary) { _, newValue in
+          UserSettings.dictationVocabulary =
+            newValue
+            .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        }
     }
   }
 }

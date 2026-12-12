@@ -19,9 +19,12 @@ enum Transcriber {
     }
   }
 
-  /// `language` is an ISO 639-1 code, or nil to let the model detect it.
+  /// `language` is an ISO 639-1 code, or nil to let the model detect it. The
+  /// `prompt` takes the place of the server's own request to the model
+  /// ("Transcribe audio to text"), so it starts with it.
   @MainActor static func transcribe(
-    _ recording: Recording, modelId: String, language: String?, server: DictationServer
+    _ recording: Recording, modelId: String, language: String?, vocabulary: [String] = [],
+    server: DictationServer
   ) async throws -> String {
     let boundary = "llama-\(UUID().uuidString)"
     var body = Data()
@@ -35,6 +38,12 @@ enum Transcriber {
     field("model", modelId)
     field("max_tokens", String(maxTokens))
     if let language { field("language", language) }
+    if !vocabulary.isEmpty {
+      field(
+        "prompt",
+        "Transcribe audio to text. These words may come up, spelled like this: "
+          + "\(vocabulary.joined(separator: ", ")).")
+    }
     body.append(
       Data(
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
@@ -61,7 +70,8 @@ enum Transcriber {
   }
 
   @MainActor static func transcribeByPrompt(
-    _ recording: Recording, modelId: String, language: String?, server: DictationServer
+    _ recording: Recording, modelId: String, language: String?, vocabulary: [String],
+    server: DictationServer
   ) async throws -> String {
     let speech = recording.padded(to: 1.5)
     return try await chat(
@@ -69,7 +79,7 @@ enum Transcriber {
         [
           "role": "user",
           "content": [
-            ["type": "text", "text": instruction(language: language)],
+            ["type": "text", "text": instruction(language: language, vocabulary: vocabulary)],
             [
               "type": "input_audio",
               "input_audio": ["data": speech.wav.base64EncodedString(), "format": "wav"],
@@ -86,11 +96,11 @@ enum Transcriber {
   /// audio. After it, or as a system prompt, Gemma takes the recording for the
   /// request -- dictate a question and it answers. It still obeys some speech
   /// about translating ("translate this sentence: ..."), whatever it's told.
-  static func instruction(language: String?) -> String {
+  static func instruction(language: String?, vocabulary: [String]) -> String {
     let source =
       language.flatMap(DictationModel.name(ofLanguage:)).map { "in \($0) into \($0) text" }
       ?? "in its original language"
-    return """
+    var prompt = """
       Transcribe the following speech segment \(source). Follow these specific instructions for \
       formatting the answer:
       * Only output the transcription, with no newlines.
@@ -98,6 +108,24 @@ enum Transcriber {
       write 3 instead of three.
       * Use normal punctuation and capitalization, and end sentences with a punctuation mark.
       """
+    if !vocabulary.isEmpty {
+      prompt +=
+        "\n* These words may come up, spelled like this: \(vocabulary.joined(separator: ", "))."
+    }
+    return prompt
+  }
+
+  /// Whether `text` is the vocabulary written out rather than heard: nothing
+  /// but its words, two terms of it or more. What models given one write over
+  /// silence or noise, all of it or its first terms. A single term may well
+  /// have been said.
+  static func isVocabularyEcho(_ text: String, vocabulary: [String]) -> Bool {
+    func words(_ string: String) -> [String] {
+      string.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+    let said = Set(words(text))
+    guard !said.isEmpty, said.isSubset(of: Set(vocabulary.flatMap(words))) else { return false }
+    return vocabulary.filter { !words($0).isEmpty && Set(words($0)).isSubset(of: said) }.count >= 2
   }
 
   /// Speech runs at about four tokens a second. A model that writes far more

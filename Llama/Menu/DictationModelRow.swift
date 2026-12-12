@@ -80,6 +80,9 @@ final class DictationModelRow: ItemView {
           action: #selector(DictationModelPicker.pick(_:)), keyEquivalent: "")
         item.representedObject = model.id
         item.state = model.id == selectedId ? .on : .off
+        if DictationModel.takesVocabulary(model) {
+          item.badge = NSMenuItemBadge(string: "Vocabulary")
+        }
         items.append(item)
       }
     }
