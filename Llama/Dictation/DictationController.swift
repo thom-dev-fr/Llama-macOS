@@ -28,6 +28,11 @@ final class DictationController {
   /// How long to go on recording past the end: the user lets go on their last
   /// syllable, and audio arrives in buffers (see `AudioRecorder.stop`).
   private static let tail: Duration = .milliseconds(200)
+  /// The shortest speech a model that writes once it's done is trusted with as
+  /// it's recorded. The silence around it can't be cut then, and Gemma writes
+  /// "1.7" for a lone word in a lot of it; LFM3 makes up text over silence.
+  /// Cut to size it's understood, and as fast.
+  private static let minStreamed: TimeInterval = 3
   private static let slowMicrophone: TimeInterval = 0.4
 
   private let logger = Logger(subsystem: Logging.subsystem, category: "Dictation")
@@ -60,6 +65,7 @@ final class DictationController {
   private var waitingPieces: [Piece] = []
   private var pieceTask: Task<Void, Never>?
   private var pieceFailure: Error?
+  private var sessionRequest: RealtimeTranscriber.Request?
   private var ticker: Timer?
   private var transcription: Task<Void, Never>?
   /// The recording being transcribed. Kept for a retry until its text is
@@ -217,14 +223,33 @@ final class DictationController {
 
     // Recording doesn't wait for the model: it loads while the user speaks.
     server.prepare(model.id)
-    if DictationModel.route(for: model) == .live {
-      session = startSession(with: model)
+    sessionRequest = Self.sessionRequest(for: model)
+    session = sessionRequest.map { startSession(with: model, request: $0) }
+  }
+
+  /// How `model` is asked over `/v1/realtime`, if it hears the recording as
+  /// it's made.
+  private static func sessionRequest(for model: Model) -> RealtimeTranscriber.Request? {
+    switch DictationModel.route(for: model) {
+    case .live:
+      .live
+    case .prompted where DictationModel.hearsWhileRecording(model):
+      .prompted(
+        instruction: Transcriber.instruction(language: UserSettings.dictationLanguage))
+    case .batch where DictationModel.hearsWhileRecording(model):
+      .transcription(language: UserSettings.dictationLanguage)
+    case .prompted, .batch, nil:
+      nil
     }
   }
 
   /// One that isn't connected yet gathers the audio, to send once it is.
-  private func startSession(with model: Model, connects: Bool = true) -> RealtimeTranscriber {
-    let session = RealtimeTranscriber(modelId: model.id, server: server) { [weak self] text in
+  private func startSession(
+    with model: Model, request: RealtimeTranscriber.Request, connects: Bool = true
+  ) -> RealtimeTranscriber {
+    let session = RealtimeTranscriber(
+      modelId: model.id, request: request, server: server
+    ) { [weak self] text in
       guard let self else { return }
       // After what the pieces before it wrote.
       let current = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -420,21 +445,53 @@ final class DictationController {
     switch DictationModel.route(for: model) {
     case .live:
       // A retry has no session under way; the recording goes in all at once.
-      let running = session ?? startSession(with: model)
+      let running = session ?? startSession(with: model, request: .live)
       if session == nil { running.append(speech.samples) }
       return try await Self.finish(running)
     case .prompted:
-      return try await Transcriber.transcribeByPrompt(
-        speech, modelId: model.id, language: UserSettings.dictationLanguage, server: server)
+      return try await heardText(of: speech, session: session) {
+        try await Transcriber.transcribeByPrompt(
+          speech, modelId: model.id, language: UserSettings.dictationLanguage,
+          server: self.server)
+      }
     case .batch, nil:
-      return try await Transcriber.transcribe(
-        speech, modelId: model.id, language: UserSettings.dictationLanguage, server: server)
+      return try await heardText(of: speech, session: session) {
+        try await Transcriber.transcribe(
+          speech, modelId: model.id, language: UserSettings.dictationLanguage,
+          server: self.server)
+      }
     }
   }
 
-  private static func finish(_ session: RealtimeTranscriber) async throws -> String {
+  private func heardText(
+    of speech: Recording, session: RealtimeTranscriber?,
+    orElse sending: () async throws -> String
+  ) async throws -> String {
+    if let session {
+      if speech.duration < Self.minStreamed {
+        session.cancel()
+      } else {
+        do {
+          return try await Self.finish(session, maxTokens: Transcriber.maxTokens(for: speech))
+        } catch {
+          try Task.checkCancellation()
+          // Asked over HTTP instead, it would wait for the server all over again.
+          if DictationServer.isUnavailable(error) { throw error }
+          logger.error(
+            "Realtime session failed, sending the recording: \(error.localizedDescription, privacy: .public)"
+          )
+          hud.model.liveText = ""
+        }
+      }
+    }
+    return try await sending()
+  }
+
+  private static func finish(
+    _ session: RealtimeTranscriber, maxTokens: Int? = nil
+  ) async throws -> String {
     try await withTaskCancellationHandler {
-      try await session.finish()
+      try await session.finish(maxTokens: maxTokens)
     } onCancel: {
       Task { @MainActor in session.cancel() }
     }
@@ -442,19 +499,28 @@ final class DictationController {
 
   // MARK: - Pieces
 
-  /// A piece of a long dictation, with the session that heard it, for a Live
-  /// Model.
+  /// A piece of a long dictation, with the session that heard it, if the
+  /// model hears the recording as it's made.
   private struct Piece {
     let recording: Recording
     let session: RealtimeTranscriber?
   }
 
   /// The piece is cut where the user paused, in the second half of what's
-  /// been heard, and sent over HTTP.
+  /// been heard, and sent over HTTP. A model that only writes once it's done
+  /// lets go of its session then: handed over from one to the next like a
+  /// Live Model's, Gemma 4 E2B's sessions wrote 92% of the words of 5 min of
+  /// speech, where its pieces sent over HTTP wrote 98% -- maybe as
+  /// `/v1/realtime` has no temperature of its own, and leaves Gemma at 1.
   private func cutPiece(of length: TimeInterval, model: Model) {
     let samples = Int(length * Double(Recording.sampleRate))
     let piece = recorder.takePiece(
       upTo: recorder.recording.pieceEnd(from: samples / 2, to: samples))
+    if session != nil {
+      session?.cancel()
+      session = nil
+      hud.model.liveText = piecesText.joined(separator: " ")
+    }
     isInPieces = true
     waitingPieces.append(Piece(recording: piece, session: nil))
     sendNextPiece(with: model)
@@ -467,10 +533,11 @@ final class DictationController {
   /// model's context: the audio waits until then. Asked to write in turn on
   /// one session, llama.cpp loses the audio sent meanwhile (b12652).
   private func handOverSession(model: Model) {
+    guard let sessionRequest else { return }
     let piece = recorder.takePiece(upTo: recorder.recording.samples.count)
     isInPieces = true
     waitingPieces.append(Piece(recording: piece, session: session))
-    session = startSession(with: model, connects: false)
+    session = startSession(with: model, request: sessionRequest, connects: false)
     sendNextPiece(with: model)
   }
 

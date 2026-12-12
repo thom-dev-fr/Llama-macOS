@@ -55,6 +55,21 @@ enum DictationModel {
     }
   }
 
+  /// Whether `model` can hear the recording as it's made, and write it out
+  /// once it's complete: there's less left to do then. llama.cpp streams audio
+  /// into few of its encoders (`mtmd_support_audio_stream`); the others get
+  /// the recording once it's complete. Not Live Models, which write as they
+  /// hear.
+  static func hearsWhileRecording(_ model: Model) -> Bool {
+    switch route(for: model) {
+    case .prompted: model.scannedAudioProjector == "gemma4a"
+    // LFM3 writes as faithfully either way (synthetic French voice, 45 s: the
+    // same text), 0.2 s sooner on 10 s of speech and 0.8 s on 45 s.
+    case .batch: model.scannedAudioProjector == "lfm3a"
+    case .live, nil: false
+    }
+  }
+
   /// How long the pieces of a dictation sent to `model` are at most: a
   /// longer one goes in pieces, cut where the user pauses.
   @MainActor static func pieceLength(for model: Model) -> TimeInterval {

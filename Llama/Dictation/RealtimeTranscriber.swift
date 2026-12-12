@@ -1,10 +1,19 @@
 import Foundation
 
-/// One dictation with a Live Model, over the server's `/v1/realtime`: audio
-/// goes in as it's recorded, and text comes out while the user speaks.
+/// One dictation over the server's `/v1/realtime`: audio goes in as it's
+/// recorded. Text comes out while the user speaks with a Live Model, and once
+/// they're done with the others.
 @MainActor
 final class RealtimeTranscriber {
+  enum Request: Equatable {
+    case live
+    case prompted(instruction: String)
+    /// With no `language`, the model writes in the one it hears.
+    case transcription(language: String?)
+  }
+
   private let modelId: String
+  private let request: Request
   private let server: DictationServer
   private let onText: (String) -> Void
 
@@ -21,6 +30,10 @@ final class RealtimeTranscriber {
   private var completed = ""
   private var current = ""
   private var isFinishing = false
+  /// Counted because the server doesn't say when `maxTokens` is what ended
+  /// the text.
+  private var written = 0
+  private var maxTokens: Int?
   private var lastHeard = Date()
   /// How long the server may go without a word once the audio has ended. Not a
   /// limit on the whole wait: all of a long recording at once takes a slow Mac
@@ -32,18 +45,32 @@ final class RealtimeTranscriber {
   var text: String { completed + current }
 
   /// `onText` gets the whole text so far each time it grows.
-  init(modelId: String, server: DictationServer, onText: @escaping (String) -> Void) {
+  init(
+    modelId: String, request: Request, server: DictationServer,
+    onText: @escaping (String) -> Void
+  ) {
     self.modelId = modelId
+    self.request = request
     self.server = server
     self.onText = onText
     (outbox, enqueue) = AsyncStream.makeStream()
 
-    send([
-      "type": "session.update",
-      "session": [
-        "audio": ["input": ["format": ["type": "audio/pcm", "rate": Recording.sampleRate]]]
-      ],
-    ])
+    var input: [String: Any] = ["format": ["type": "audio/pcm", "rate": Recording.sampleRate]]
+    var update: [String: Any] = [:]
+    switch request {
+    case .live:
+      break
+    // Without the type, the server has a conversation with a model that
+    // chats, whatever intent the URL gives.
+    case .prompted(let instruction):
+      update["type"] = "transcription"
+      input["transcription"] = ["prompt": instruction]
+    case .transcription(let language):
+      update["type"] = "transcription"
+      if let language { input["transcription"] = ["language": language] }
+    }
+    update["audio"] = ["input": input]
+    send(["type": "session.update", "session": update])
   }
 
   /// The router loads the model before the first event comes back; what's
@@ -67,10 +94,10 @@ final class RealtimeTranscriber {
     do {
       let url = try Transcriber.url(
         scheme: "ws", path: "/v1/realtime",
-        query: [
-          URLQueryItem(name: "model", value: modelId),
-          URLQueryItem(name: "intent", value: "transcription"),
-        ])
+        query: [URLQueryItem(name: "model", value: modelId)]
+          // Only for a Live Model: with it, LFM3-Audio would transcribe live,
+          // which takes no language.
+          + (request == .live ? [URLQueryItem(name: "intent", value: "transcription")] : []))
       let socket = server.open(url)
       self.socket = socket
       receiving = Task { [weak self] in await self?.receive(from: socket) }
@@ -104,9 +131,14 @@ final class RealtimeTranscriber {
     }
   }
 
-  /// Ends the audio and returns the whole text.
-  func finish() async throws -> String {
+  /// Ends the audio and returns the whole text. Fails when a chat model writes
+  /// `maxTokens`, which a Live Model isn't held to.
+  func finish(maxTokens: Int? = nil) async throws -> String {
     isFinishing = true
+    if let maxTokens {
+      self.maxTokens = maxTokens
+      send(["type": "session.update", "session": ["max_output_tokens": maxTokens]])
+    }
     send(["type": "input_audio_buffer.commit", "final": true])
     lastHeard = Date()
     let timeout = Task { [weak self] in
@@ -156,13 +188,19 @@ final class RealtimeTranscriber {
   private func handle(_ event: Event) {
     switch event.type {
     case "conversation.item.input_audio_transcription.delta":
+      written += 1
       current += event.delta ?? ""
       onText(text)
     case "conversation.item.input_audio_transcription.completed":
       completed += event.transcript ?? current
       current = ""
       onText(text)
-      if isFinishing { end(with: .success(completed)) }
+      guard isFinishing else { break }
+      if let maxTokens, written >= maxTokens {
+        end(with: .failure(Transcriber.ServerError.lostTrack))
+      } else {
+        end(with: .success(completed))
+      }
     case "error":
       end(
         with: .failure(
