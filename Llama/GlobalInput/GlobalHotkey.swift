@@ -21,27 +21,35 @@ final class GlobalHotkey {
 
   private var hotKeyRef: EventHotKeyRef?
   private var eventHandler: EventHandlerRef?
-  private let handler: () -> Void
+  private let handler: (TimeInterval) -> Void
+  private let onRelease: ((TimeInterval) -> Void)?
 
   /// Process-unique id so each hotkey only responds to its own EventHotKeyID.
   private static var nextId: UInt32 = 1
   private let id: UInt32
 
   /// Registers `combo` system-wide. `handler` runs on the main thread each time
-  /// the combo is pressed. Returns `nil` if registration fails (e.g. the combo
-  /// is already claimed by another app).
-  init?(combo: Combo, handler: @escaping () -> Void) {
+  /// the combo is pressed, and `onRelease` when its key comes back up -- for
+  /// hotkeys that act while held. Both are given the time of the key event, in
+  /// seconds since boot like `ProcessInfo.systemUptime`. Returns `nil` if
+  /// registration fails (e.g. the combo is already claimed by another app).
+  init?(
+    combo: Combo, onRelease: ((TimeInterval) -> Void)? = nil,
+    handler: @escaping (TimeInterval) -> Void
+  ) {
     self.handler = handler
+    self.onRelease = onRelease
     self.id = GlobalHotkey.nextId
     GlobalHotkey.nextId += 1
 
-    // Install a Carbon handler for hot-key-pressed events. `self` is passed
-    // unretained via `inUserData` -- safe because `deinit` calls
-    // `RemoveEventHandler` before deallocation.
-    var eventType = EventTypeSpec(
-      eventClass: OSType(kEventClassKeyboard),
-      eventKind: OSType(kEventHotKeyPressed)
-    )
+    // Install a Carbon handler for hot-key pressed and released events. `self`
+    // is passed unretained via `inUserData` -- safe because `deinit` calls
+    // `RemoveEventHandler` before deallocation. Every instance's handler sees
+    // every hotkey, so one that isn't its own goes on to the next handler
+    // (`eventNotHandledErr`); `noErr` would swallow the other hotkeys.
+    var eventTypes = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: OSType($0))
+    }
     let installStatus = InstallEventHandler(
       GetEventDispatcherTarget(),
       { _, event, userData -> OSStatus in
@@ -57,13 +65,19 @@ final class GlobalHotkey {
           nil,
           &hotKeyId
         )
-        if hotKeyId.id == instance.id {
-          instance.handler()
+        guard hotKeyId.id == instance.id else { return OSStatus(eventNotHandledErr) }
+        // When the key went down or up, not when this runs: a busy main
+        // thread can handle a press and its release together.
+        let time = GetEventTime(event)
+        if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
+          instance.onRelease?(time)
+        } else {
+          instance.handler(time)
         }
         return noErr
       },
-      1,
-      &eventType,
+      eventTypes.count,
+      &eventTypes,
       Unmanaged.passUnretained(self).toOpaque(),
       &eventHandler
     )
