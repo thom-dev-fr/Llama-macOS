@@ -1,7 +1,7 @@
 import AppKit
 
 /// The menu's Dictation Model, one row whatever the number of models: they're
-/// picked in its submenu.
+/// picked in its submenu, grouped by when they write.
 final class DictationModelRow: ItemView {
   /// Kept here: a menu item holds its target weakly.
   private let picker: DictationModelPicker
@@ -67,13 +67,21 @@ final class DictationModelRow: ItemView {
   static func submenuItems(
     models: [Model], selectedId: String?, showTags: (Model) -> Bool
   ) -> [NSMenuItem] {
-    var items = models.map { model in
-      let item = NSMenuItem(
-        title: ModelIdParser.plainName(model.id, showTags: showTags(model)),
-        action: #selector(DictationModelPicker.pick(_:)), keyEquivalent: "")
-      item.representedObject = model.id
-      item.state = model.id == selectedId ? .on : .off
-      return item
+    let live = models.filter { DictationModel.route(for: $0) == .live }
+    let after = models.filter { DictationModel.route(for: $0) != .live }
+    var items: [NSMenuItem] = []
+    for (title, group) in [("Writes as you speak", live), ("Writes when you finish", after)]
+    where !group.isEmpty {
+      if !items.isEmpty { items.append(.separator()) }
+      items.append(.sectionHeader(title: title))
+      for model in group {
+        let item = NSMenuItem(
+          title: ModelIdParser.plainName(model.id, showTags: showTags(model)),
+          action: #selector(DictationModelPicker.pick(_:)), keyEquivalent: "")
+        item.representedObject = model.id
+        item.state = model.id == selectedId ? .on : .off
+        items.append(item)
+      }
     }
     items.append(.separator())
     items.append(

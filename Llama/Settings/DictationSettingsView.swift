@@ -10,6 +10,7 @@ struct DictationSettingsView: View {
   @State private var isEngineSupported = DictationModel.isEngineSupported
 
   var body: some View {
+    let selected = models.first { $0.id == modelId }
     Form {
       Section {
         ShortcutSettingRow()
@@ -17,7 +18,7 @@ struct DictationSettingsView: View {
 
       Section {
         ModelSettingRow(models: models, modelId: $modelId, isEngineSupported: isEngineSupported)
-        if !models.isEmpty { LanguageSettingRow() }
+        if !models.isEmpty { LanguageSettingRow(detectsLanguage: selected?.detectsLanguage ?? false) }
       }
 
       PermissionsSettingsSection()
@@ -45,6 +46,7 @@ struct DictationSettingsView: View {
 struct DictationChoice: Identifiable, Equatable {
   let id: String
   let name: String
+  var detectsLanguage = false
 
   /// Named as the menu names them: with their tags where two share a name.
   static func dictation(_ models: [Model]) -> [DictationChoice] {
@@ -53,7 +55,8 @@ struct DictationChoice: Identifiable, Equatable {
       DictationChoice(
         id: model.id,
         name: ModelIdParser.plainName(
-          model.id, showTags: colliding.contains(ModelIdParser.displayKey(model.id))))
+          model.id, showTags: colliding.contains(ModelIdParser.displayKey(model.id))),
+        detectsLanguage: DictationModel.route(for: model) == .live)
     }
   }
 }
@@ -130,7 +133,7 @@ private struct ModelSettingRow: View {
 
   private var description: String {
     if models.isEmpty {
-      return "None of the installed models can be used for dictation. Models that can include LFM3 Audio, Gemma 4 E2B and Qwen3-ASR."
+      return "None of the installed models can be used for dictation. Models that can include LFM3 Audio, Gemma 4 E2B and Voxtral Realtime."
     }
     return "The model that turns your speech into text. Loads when you start dictating."
   }
@@ -139,6 +142,7 @@ private struct ModelSettingRow: View {
 // MARK: - Language
 
 private struct LanguageSettingRow: View {
+  let detectsLanguage: Bool
   @State private var language = UserSettings.dictationLanguage
 
   /// In English, like the rest of the app, and the Mac's own language first:
@@ -159,7 +163,9 @@ private struct LanguageSettingRow: View {
   var body: some View {
     SettingRow(
       title: "Language",
-      description: "Picking one helps with short phrases, where there's little to detect it from."
+      description: detectsLanguage
+        ? "This model detects the language itself."
+        : "Picking one helps with short phrases, where there's little to detect it from."
     ) {
       Picker("Language", selection: $language) {
         Text("Automatic").tag(String?.none)
@@ -170,6 +176,7 @@ private struct LanguageSettingRow: View {
       }
       .labelsHidden()
       .fixedSize()
+      .disabled(detectsLanguage)
       .onChange(of: language) { _, newValue in
         UserSettings.dictationLanguage = newValue
       }

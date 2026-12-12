@@ -145,12 +145,15 @@ enum Transcriber {
   }
 
   /// Loopback, and the port read live, as in `LlamaServerAPI`.
-  static func url(path: String) throws -> URL {
+  static func url(
+    scheme: String = "http", path: String, query: [URLQueryItem] = []
+  ) throws -> URL {
     var components = URLComponents()
-    components.scheme = "http"
+    components.scheme = scheme
     components.host = "127.0.0.1"
     components.port = LlamaServer.port
     components.path = path
+    if !query.isEmpty { components.queryItems = query }
     guard let url = components.url else {
       throw ServerError(message: "The server's address is invalid")
     }

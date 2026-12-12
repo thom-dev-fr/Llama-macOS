@@ -12,6 +12,8 @@ enum DictationModel {
   enum Route: Equatable {
     /// A model the server knows how to ask to transcribe.
     case batch
+    /// `/v1/realtime`, while the user speaks -- a Live Model.
+    case live
     /// A chat model that listens, asked to transcribe.
     case prompted
   }
@@ -30,8 +32,11 @@ enum DictationModel {
 
   static func route(for model: Model) -> Route? {
     switch model.scannedAudioProjector {
-    // LFM3-Audio and LFM3-Omni.
+    // LFM3-Audio and LFM3-Omni. LFM3-Audio could also go live (its GGUF
+    // carries an `asr` template), but that path takes no language: it put a
+    // French question, and "Traduis cette phrase en anglais", into English.
     case "lfm3a": .batch
+    case "voxtral_rt": .live
     // Gemma 4: E2B and E4B (`gemma4a`), 12B (`gemma4ua`, the "unified"
     // towers). Not `.batch`: asked the server's way, it answers what's said.
     // 12B not tried yet.
@@ -65,12 +70,17 @@ enum DictationModel {
   /// The longest recording `model` can take in one request: what fits in
   /// `context` tokens -- the instruction, the audio, and all that the model
   /// may write of it (`Transcriber.maxTokens(for:)`); past that, the server
-  /// refuses the request or stops the text short. And no longer than `model`
-  /// is known to transcribe whole, whatever its context.
+  /// refuses the request or stops the text short. A Live Model writes into
+  /// the audio's own rows. And no longer than `model` is known to transcribe
+  /// whole, whatever its context.
   static func longestRequest(for model: Model, context: Int) -> TimeInterval {
-    // 256 for the instruction.
-    let tokens = 256 + Transcriber.writingAllowance
-    let perSecond = audioTokensPerSecond(model) + Transcriber.writingPerSecond
+    // The instruction, or a Live Model's rows before the audio.
+    var tokens = 256
+    var perSecond = audioTokensPerSecond(model)
+    if route(for: model) != .live {
+      tokens += Transcriber.writingAllowance
+      perSecond += Transcriber.writingPerSecond
+    }
     let fits = max((Double(context - tokens) / perSecond).rounded(.down), 1)
     return min(fits, longestTranscribed(model) ?? fits)
   }
@@ -82,7 +92,8 @@ enum DictationModel {
     switch model.scannedAudioProjector {
     case "gemma4a": 25
     case "qwen3a": 13
-    case "lfm3a": 12.5
+    // Voxtral Realtime writes into the audio's rows, so this covers the text.
+    case "lfm3a", "voxtral_rt": 12.5
     case "granite_speech": 10
     default: 25
     }
@@ -101,6 +112,7 @@ enum DictationModel {
     case "gemma4a": 480
     // Whole at 10 min, the longest tried.
     case "qwen3a": 600
+    case "voxtral_rt": 300
     // Trained on 4k tokens: its context ends soon after.
     case "granite_speech": 180
     default: nil
@@ -117,7 +129,7 @@ enum DictationModel {
   }
 
   /// Languages offered as a fixed choice, as ISO 639-1 codes -- those the batch
-  /// models list.
+  /// models list. A Live Model detects the language itself.
   static let languages = [
     "ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "it", "ja", "ko", "nl", "pl", "pt",
     "sv", "tr", "zh",

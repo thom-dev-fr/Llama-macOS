@@ -23,10 +23,17 @@ struct DictationServer {
     }
   }
 
+  struct Socket {
+    var send: (String) async throws -> Void
+    var receive: () async throws -> String
+    var close: () -> Void
+  }
+
   var status: () -> Status
   var start: () -> Void
   var load: (_ modelId: String) -> Void
   var send: (URLRequest) async throws -> (Data, URLResponse)
+  var open: (URL) -> Socket
   var patience: Duration = .seconds(30)
 
   func waitUntilUp() async throws {
@@ -79,5 +86,26 @@ struct DictationServer {
       let session = URLSession(configuration: .ephemeral)
       defer { session.finishTasksAndInvalidate() }
       return try await session.data(for: request)
+    },
+    open: { url in
+      let config = URLSessionConfiguration.ephemeral
+      // This also bounds how long the socket may go without receiving
+      // anything, which it does for as long as the user says nothing. Once
+      // the audio has ended, `RealtimeTranscriber.patience` bounds the wait.
+      config.timeoutIntervalForRequest = 3_600
+      let session = URLSession(configuration: config)
+      let task = session.webSocketTask(with: url)
+      task.resume()
+      return Socket(
+        send: { try await task.send(.string($0)) },
+        receive: {
+          while true {
+            if case .string(let text) = try await task.receive() { return text }
+          }
+        },
+        close: {
+          task.cancel(with: .normalClosure, reason: nil)
+          session.finishTasksAndInvalidate()
+        })
     })
 }

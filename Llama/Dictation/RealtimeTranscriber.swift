@@ -1,0 +1,195 @@
+import Foundation
+
+/// One dictation with a Live Model, over the server's `/v1/realtime`: audio
+/// goes in as it's recorded, and text comes out while the user speaks.
+@MainActor
+final class RealtimeTranscriber {
+  private let modelId: String
+  private let server: DictationServer
+  private let onText: (String) -> Void
+
+  private var socket: DictationServer.Socket?
+  private var connecting: Task<Void, Never>?
+  private var receiving: Task<Void, Never>?
+  private var sending: Task<Void, Never>?
+
+  /// Messages wait here until the socket is up, so recording can start before
+  /// the server has the model ready.
+  private let outbox: AsyncStream<String>
+  private let enqueue: AsyncStream<String>.Continuation
+
+  private var completed = ""
+  private var current = ""
+  private var isFinishing = false
+  private var lastHeard = Date()
+  /// How long the server may go without a word once the audio has ended. Not a
+  /// limit on the whole wait: all of a long recording at once takes a slow Mac
+  /// minutes, with text coming out all along.
+  private static let patience: TimeInterval = 180
+  private var outcome: Result<String, Error>?
+  private var waiter: CheckedContinuation<String, Error>?
+
+  var text: String { completed + current }
+
+  /// `onText` gets the whole text so far each time it grows.
+  init(modelId: String, server: DictationServer, onText: @escaping (String) -> Void) {
+    self.modelId = modelId
+    self.server = server
+    self.onText = onText
+    (outbox, enqueue) = AsyncStream.makeStream()
+
+    send([
+      "type": "session.update",
+      "session": [
+        "audio": ["input": ["format": ["type": "audio/pcm", "rate": Recording.sampleRate]]]
+      ],
+    ])
+  }
+
+  /// The router loads the model before the first event comes back; what's
+  /// sent meanwhile is transcribed then. Once only.
+  func connect() {
+    guard connecting == nil else { return }
+    connecting = Task { [weak self, server] in
+      do {
+        try await server.waitUntilUp()
+      } catch {
+        self?.end(with: .failure(error))
+        return
+      }
+      self?.open()
+    }
+  }
+
+  private func open() {
+    // Canceled while it waited for the server.
+    guard outcome == nil else { return }
+    do {
+      let url = try Transcriber.url(
+        scheme: "ws", path: "/v1/realtime",
+        query: [
+          URLQueryItem(name: "model", value: modelId),
+          URLQueryItem(name: "intent", value: "transcription"),
+        ])
+      let socket = server.open(url)
+      self.socket = socket
+      receiving = Task { [weak self] in await self?.receive(from: socket) }
+      sending = Task { [weak self, outbox] in
+        // One at a time: audio has to arrive in order.
+        for await message in outbox {
+          do {
+            try await socket.send(message)
+          } catch {
+            // The receiving side sees the socket fail too, and knows better
+            // why: an error event may be waiting there.
+            return
+          }
+          if self == nil { return }
+        }
+      }
+    } catch {
+      end(with: .failure(error))
+    }
+  }
+
+  /// Takes any length, a whole recording included. Sent a second at a time: the
+  /// server writes nothing until it has been through all of a message.
+  func append(_ samples: [Int16]) {
+    for start in stride(from: 0, to: samples.count, by: Recording.sampleRate) {
+      let end = min(start + Recording.sampleRate, samples.count)
+      send([
+        "type": "input_audio_buffer.append",
+        "audio": Recording.bytes(Array(samples[start..<end])).base64EncodedString(),
+      ])
+    }
+  }
+
+  /// Ends the audio and returns the whole text.
+  func finish() async throws -> String {
+    isFinishing = true
+    send(["type": "input_audio_buffer.commit", "final": true])
+    lastHeard = Date()
+    let timeout = Task { [weak self] in
+      while let lastHeard = self?.lastHeard {
+        let left = Self.patience - Date().timeIntervalSince(lastHeard)
+        guard left > 0 else { break }
+        try await Task.sleep(for: .seconds(left))
+      }
+      self?.end(with: .failure(URLError(.timedOut)))
+    }
+    defer { timeout.cancel() }
+    return try await withCheckedThrowingContinuation { continuation in
+      if let outcome {
+        continuation.resume(with: outcome)
+      } else {
+        waiter = continuation
+      }
+    }
+  }
+
+  func cancel() {
+    end(with: .failure(CancellationError()))
+  }
+
+  // MARK: - Socket
+
+  private func send(_ event: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: event) else { return }
+    enqueue.yield(String(decoding: data, as: UTF8.self))
+  }
+
+  private func receive(from socket: DictationServer.Socket) async {
+    while outcome == nil {
+      do {
+        let text = try await socket.receive()
+        lastHeard = Date()
+        guard let event = try? JSONDecoder().decode(Event.self, from: Data(text.utf8)) else {
+          continue
+        }
+        handle(event)
+      } catch {
+        end(with: .failure(error))
+      }
+    }
+  }
+
+  private func handle(_ event: Event) {
+    switch event.type {
+    case "conversation.item.input_audio_transcription.delta":
+      current += event.delta ?? ""
+      onText(text)
+    case "conversation.item.input_audio_transcription.completed":
+      completed += event.transcript ?? current
+      current = ""
+      onText(text)
+      if isFinishing { end(with: .success(completed)) }
+    case "error":
+      end(
+        with: .failure(
+          Transcriber.ServerError(
+            message: event.error?.message ?? "The server couldn't transcribe the recording")))
+    default:
+      break
+    }
+  }
+
+  private func end(with result: Result<String, Error>) {
+    guard outcome == nil else { return }
+    outcome = result
+    waiter?.resume(with: result)
+    waiter = nil
+    enqueue.finish()
+    connecting?.cancel()
+    sending?.cancel()
+    receiving?.cancel()
+    socket?.close()
+  }
+
+  private struct Event: Decodable {
+    struct Failure: Decodable { let message: String }
+    let type: String
+    let delta: String?
+    let transcript: String?
+    let error: Failure?
+  }
+}

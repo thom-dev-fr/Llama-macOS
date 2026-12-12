@@ -113,6 +113,16 @@ struct Recording {
     return openedAt + (best?.middle ?? upper)
   }
 
+  /// Whether the recording ends in a pause of at least 300 ms, by the noise
+  /// floor of its last 30 s: where a piece of it can end as it's made.
+  var endsInPause: Bool {
+    let recent = samples[max(openedAt, samples.count - 30 * Self.sampleRate)...]
+    let levels = Self.frameLevels(recent)
+    guard levels.count >= 15 else { return false }
+    let threshold = Self.speechThreshold(levels, leniently: false)
+    return levels.suffix(15).allSatisfy { $0 < threshold }
+  }
+
   /// The recording in two, cut at its longest pause in the middle half.
   var halves: (Recording, Recording) {
     let open = afterOpening
