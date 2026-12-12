@@ -238,8 +238,8 @@ enum UserModelOverrides {
   /// Comments (`;` or `#`) and blank lines are dropped rather than preserved --
   /// the output is a generated file users aren't meant to edit, so carrying
   /// their comments into it would invite editing the wrong file. Keys before
-  /// any section header are ignored: `models.ini` has no global section, so
-  /// they'd have nowhere to go.
+  /// any section header are ignored: they'd have nowhere to go (keys meant for
+  /// every model go in a `[*]` section).
   private static func parse(_ text: String) -> [Section] {
     var sections: [Section] = []
 
