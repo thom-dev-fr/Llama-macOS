@@ -217,7 +217,7 @@ final class GlobalInputController {
   /// Installed models the panel can chat with. Decision and embedding models
   /// are left out: they only answer `/v1/systemone` / `/v1/embeddings`, so a
   /// prompt sent to one would fail.
-  private static var chatModels: [Model] {
+  static var chatModels: [Model] {
     ModelManager.shared.downloadedModels.filter { $0.kind == .chat }
   }
 
@@ -225,6 +225,15 @@ final class GlobalInputController {
   /// signal. Always returns a concrete id (just the default chip selection; the
   /// user can change it via the ⌘K menu). Assumes at least one model is installed.
   private func resolveModelId() -> String {
+    // The `?? ""` only bites when no models are installed at all; the empty id
+    // simply matches no row, so the panel opens on its first entry.
+    Self.preferredChatModelId() ?? ""
+  }
+
+  /// The chat model the user most likely wants a prompt to go to, or `nil`
+  /// when none is installed. Shared with the Transformations, which start
+  /// out on it.
+  static func preferredChatModelId() -> String? {
     let installed = Self.chatModels
     let installedIds = Set(installed.map(\.id))
 
@@ -240,9 +249,7 @@ final class GlobalInputController {
     }
     // 3. No history and nothing loaded (fresh install / cleared prefs): fall
     //    back to the smallest installed model -- fastest to load and respond,
-    //    the safest default for a quick capture. The `?? ""` only bites when no
-    //    models are installed at all; the empty id simply matches no row, so the
-    //    panel opens on its first entry.
-    return installed.min(by: { $0.fileSize < $1.fileSize })?.id ?? ""
+    //    the safest default for a quick capture.
+    return installed.min(by: { $0.fileSize < $1.fileSize })?.id
   }
 }

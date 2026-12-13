@@ -136,7 +136,7 @@ struct AliasesSettingsView: View {
 /// Keeps a selection that isn't installed as an entry of its own. Without it
 /// the picker would show a blank control, which reads as "unset" when the
 /// alias in fact still names a model -- one that may come back.
-private struct ModelPicker: View {
+struct ModelPicker: View {
   let models: [Model]
   @Binding var selection: String
 
