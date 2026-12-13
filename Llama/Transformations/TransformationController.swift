@@ -14,6 +14,7 @@ final class TransformationController {
   static let shared = TransformationController()
 
   private let logger = Logger(subsystem: Logging.subsystem, category: "Transformations")
+  private var hotkey: GlobalHotkey?
   private var panel: TransformationPanel?
   private var session: TransformationSession?
   private var runTask: Task<Void, Never>?
@@ -25,11 +26,38 @@ final class TransformationController {
 
   func start() {
     OtherApp.startTracking()
+    registerHotkey()
     let service = TransformationService()
     NSApp.servicesProvider = service
     // The Service is only listed once the system has read it from the app's
     // Info.plist, which it otherwise does at its own pace.
     NSUpdateDynamicServices()
+  }
+
+  func registerHotkey() {
+    hotkey = nil
+    guard let combo = UserSettings.transformationShortcut else { return }
+    hotkey = GlobalHotkey(combo: combo) { [weak self] in
+      Task { @MainActor in self?.openFromShortcut() }
+    }
+    if hotkey == nil {
+      logger.error(
+        "Failed to register the Transformation hotkey (\(combo.displayString, privacy: .public))")
+    }
+  }
+
+  // MARK: - Opening
+
+  /// The shortcut reads the selection itself, which takes Accessibility.
+  private func openFromShortcut() {
+    guard AccessibilityPermission.isGranted else {
+      present(selection: nil, phase: .needsAccessibility)
+      return
+    }
+    Task {
+      let selection = await TextSelection.current()
+      open(selection)
+    }
   }
 
   /// The Service hands over the selected text.

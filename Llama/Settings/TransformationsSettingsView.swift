@@ -22,6 +22,27 @@ struct TransformationsSettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
 
         SettingRow(
+          title: "Shortcut",
+          description: "Opens the Transformations on the text selected in the app in front."
+        ) {
+          HStack(spacing: 6) {
+            if UserSettings.transformationShortcut != nil {
+              RestoreDefaultButton {
+                UserSettings.transformationShortcut = nil
+                refresh.bump()
+              }
+            }
+            ShortcutRecorder(
+              combo: Binding(
+                get: { UserSettings.transformationShortcut },
+                set: {
+                  UserSettings.transformationShortcut = $0
+                  refresh.bump()
+                }))
+          }
+        }
+
+        SettingRow(
           title: "Accessibility",
           description: AccessibilityPermission.isGranted
             ? "Allowed: Llama can read the selected text and replace it."
