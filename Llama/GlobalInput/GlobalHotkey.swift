@@ -10,7 +10,8 @@ import Carbon.HIToolbox
 /// deprecated, but it's what Spotlight-alikes (and Electron/VS Code/Slack) use.
 ///
 /// Lifetime: keep a strong reference for as long as the hotkey should be live;
-/// `deinit` unregisters. Prototype scope -- one hotkey, fixed at construction.
+/// `deinit` unregisters. One combo per instance, fixed at construction; several
+/// instances can be live at once.
 final class GlobalHotkey {
   /// A key + modifier combo. `keyCode` is a virtual key code (`kVK_*`);
   /// `modifiers` is a Carbon modifier mask (`cmdKey`, `optionKey`, ...).
@@ -37,7 +38,9 @@ final class GlobalHotkey {
 
     // Install a Carbon handler for hot-key-pressed events. `self` is passed
     // unretained via `inUserData` -- safe because `deinit` calls
-    // `RemoveEventHandler` before deallocation.
+    // `RemoveEventHandler` before deallocation. Every instance's handler sees
+    // every hotkey, so one that isn't its own goes on to the next handler
+    // (`eventNotHandledErr`); `noErr` would swallow the other hotkeys.
     var eventType = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard),
       eventKind: OSType(kEventHotKeyPressed)
@@ -57,9 +60,8 @@ final class GlobalHotkey {
           nil,
           &hotKeyId
         )
-        if hotKeyId.id == instance.id {
-          instance.handler()
-        }
+        guard hotKeyId.id == instance.id else { return OSStatus(eventNotHandledErr) }
+        instance.handler()
         return noErr
       },
       1,
