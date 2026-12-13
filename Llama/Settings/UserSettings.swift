@@ -58,6 +58,7 @@ enum UserSettings {
     static let pinnedModelIds = "pinnedModelIds"
     static let transformations = "transformations"
     static let unreadableTransformations = "unreadableTransformations"
+    static let transformationShortcut = "transformationShortcut"
     static let lastTransformationModelId = "lastTransformationModelId"
   }
 
@@ -202,6 +203,28 @@ enum UserSettings {
         forKey: Keys.globalInputShortcut)
       Task { @MainActor in
         GlobalInputController.shared.registerHotkey()
+      }
+    }
+  }
+
+  /// The key combo that opens the Transformation picker on the text selected
+  /// in any app, or `nil` -- the default, for the same reason as
+  /// `globalInputShortcut`. The setter re-registers the hotkey at once.
+  static var transformationShortcut: GlobalHotkey.Combo? {
+    get {
+      guard let dict = defaults.dictionary(forKey: Keys.transformationShortcut),
+        let keyCode = dict["keyCode"] as? Int,
+        let modifiers = dict["modifiers"] as? Int
+      else { return nil }
+      return GlobalHotkey.Combo(keyCode: keyCode, modifiers: modifiers)
+    }
+    set {
+      guard newValue != transformationShortcut else { return }
+      setOptional(
+        newValue.map { ["keyCode": $0.keyCode, "modifiers": $0.modifiers] },
+        forKey: Keys.transformationShortcut)
+      Task { @MainActor in
+        TransformationController.shared.registerHotkey()
       }
     }
   }
