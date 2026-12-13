@@ -27,8 +27,8 @@ A part of a Dictation transcribed on its own, ending where the user paused. A Di
 _Avoid_: chunk, segment, part, commit
 
 **Rewrite**:
-An optional form of Dictation that cleans up a Transcription -- hesitations gone, corrections applied -- following instructions the user can edit.
-_Avoid_: AI mode, enhancement, post-processing
+An optional form of Dictation that cleans up a Transcription -- hesitations gone, corrections applied -- following its own directions, which the user can edit. It happens before the text lands, as part of the Dictation; it is not a Transformation.
+_Avoid_: AI mode, enhancement, post-processing, Transformation
 
 **Vocabulary**:
 Names and terms the user dictates that a Dictation Model wouldn't know how to spell.
