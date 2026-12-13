@@ -126,7 +126,7 @@ final class DictationController {
     }
   }
 
-  /// Once the quick prompt has let go of the combo this one was after.
+  /// Once another feature has let go of the combo this one was after.
   func registerHotkeyIfMissing() {
     guard hotkey == nil else { return }
     registerHotkey()
@@ -140,6 +140,9 @@ final class DictationController {
     guard let shortcut = UserSettings.dictationShortcut else { return nil }
     if shortcut == UserSettings.globalInputShortcut {
       return "Quick prompt uses this shortcut too, so only one of them works."
+    }
+    if shortcut == UserSettings.transformationShortcut {
+      return "Transformations use this shortcut too, so only one of them works."
     }
     return isShortcutRegistered ? nil : "Something else uses this shortcut, so it doesn't work."
   }

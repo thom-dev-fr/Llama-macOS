@@ -20,6 +20,26 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Llama records your voice while you dictate. It's turned into text on this Mac.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Transform with Llama…</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>transformText</string>
+			<key>NSPortName</key>
+			<string>$(PRODUCT_NAME)</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+	</array>
 	<key>SUFeedURL</key>
 	<string>https://huggingface.co/llama-macos/appcast.xml</string>
 	<key>SUPublicEDKey</key>

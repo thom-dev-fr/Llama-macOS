@@ -265,6 +265,7 @@ enum SettingsTab: CaseIterable, Identifiable {
   case network
   case chat
   case dictation
+  case transformations
   case aliases
   case advanced
 
@@ -279,9 +280,9 @@ enum SettingsTab: CaseIterable, Identifiable {
   /// Aliases row) does nothing.
   static var allCases: [SettingsTab] {
     #if DEBUG
-      [.general, .network, .chat, .dictation, .aliases, .advanced]
+      [.general, .network, .chat, .dictation, .transformations, .aliases, .advanced]
     #else
-      [.general, .network, .chat, .dictation, .advanced]
+      [.general, .network, .chat, .dictation, .transformations, .advanced]
     #endif
   }
 
@@ -302,6 +303,7 @@ enum SettingsTab: CaseIterable, Identifiable {
     case .network: "Network"
     case .chat: "Chat"
     case .dictation: "Dictation"
+    case .transformations: "Transformations"
     case .aliases: "Aliases"
     case .advanced: "Advanced"
     }
@@ -313,6 +315,7 @@ enum SettingsTab: CaseIterable, Identifiable {
     case .network: "network"
     case .chat: "bubble"
     case .dictation: "mic"
+    case .transformations: "wand.and.stars"
     case .aliases: "tag"
     case .advanced: "slider.horizontal.3"
     }
@@ -556,6 +559,7 @@ struct SettingsView: View {
     case .network: networkForm
     case .chat: chatForm
     case .dictation: DictationSettingsView()
+    case .transformations: TransformationsSettingsView(refresh: refresh)
     case .aliases: AliasesSettingsView(refresh: refresh)
     case .advanced: advancedForm
     }

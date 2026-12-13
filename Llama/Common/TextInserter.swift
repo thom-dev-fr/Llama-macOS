@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 /// Puts text where the user is typing, in whatever app is in front, by pasting
-/// it.
+/// it -- and copies what's selected there, the same way.
 ///
 /// macOS has no way to type into another app that works everywhere: setting
 /// the focused field's value through Accessibility fails in Electron apps and
@@ -11,7 +11,8 @@ import Carbon.HIToolbox
 @MainActor
 final class TextInserter {
   static let shared = TextInserter(
-    pasteboard: .general, canPaste: { DictationPermissions.canInsert }, paste: pressPaste)
+    pasteboard: .general, canPaste: { AccessibilityPermission.isGranted },
+    paste: { pressCommand("v") })
 
   /// How long to leave the text on the clipboard before restoring what was
   /// there. The app in front reads it some time after ⌘V arrives, and there's
@@ -52,10 +53,10 @@ final class TextInserter {
   private let canRead: () -> Bool
   private let paste: () -> Void
 
-  /// The clipboard's change count when it last held dictated text and nothing
+  /// The clipboard's change count when it last held inserted text and nothing
   /// else: replacing that loses nothing of the user's.
   private var ownChangeCount: Int?
-  /// What the user had copied, while dictated text stands in for it until it's
+  /// What the user had copied, while inserted text stands in for it until it's
   /// put back: with the change count of the text.
   private var saved: (items: [NSPasteboardItem], changeCount: Int)?
 
@@ -119,7 +120,7 @@ final class TextInserter {
     Task { [pasteboard] in
       try? await Task.sleep(for: Self.restoreDelay)
       // Something else was copied meanwhile -- that's what the user wants now
-      // -- or dictated again, which puts this back in its own time.
+      // -- or inserted again, which puts this back in its own time.
       guard pasteboard.changeCount == changeCount else { return }
       pasteboard.clearContents()
       pasteboard.writeObjects(saved)
@@ -133,6 +134,30 @@ final class TextInserter {
     pasteboard.prepareForNewContents(with: .currentHostOnly)
     pasteboard.setString(text, forType: .string)
     ownChangeCount = pasteboard.changeCount
+  }
+
+  /// What's selected in the app in front, copied there with ⌘C: for apps that
+  /// don't tell it through Accessibility. What the user had copied is put back
+  /// when reading it makes macOS ask nothing; otherwise reading the selection
+  /// is what makes macOS ask, and it stays on the clipboard. `nil` when
+  /// nothing reaches the clipboard in time: there's no selection to copy.
+  func copySelection() async -> String? {
+    let snapshot = canRead() ? takeSnapshot() : .unread
+    let before = pasteboard.changeCount
+    Self.pressCommand("c")
+    let deadline = ContinuousClock.now + .milliseconds(500)
+    while pasteboard.changeCount == before {
+      guard ContinuousClock.now < deadline else { return nil }
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    // The app clears the clipboard before it writes: give it a moment to.
+    try? await Task.sleep(for: .milliseconds(30))
+    let text = pasteboard.string(forType: .string)
+    if case .saved(let items) = snapshot {
+      pasteboard.clearContents()
+      pasteboard.writeObjects(items)
+    }
+    return text
   }
 
   /// A copy of everything on the pasteboard (the items themselves are invalid
@@ -166,11 +191,13 @@ final class TextInserter {
     .init("org.nspasteboard.ConcealedType"), .init("com.apple.is-remote-clipboard"),
   ]
 
-  private static func pressPaste() {
+  /// Presses ⌘ and `character` (⌘V, ⌘C) in the app in front.
+  private static func pressCommand(_ character: Character) {
     // Not the shared session state: keys the user still holds -- the shortcut's
     // own modifiers -- would be added to the ⌘V.
     let source = CGEventSource(stateID: .privateState)
-    let key = keyCode(forCharacter: "v") ?? CGKeyCode(kVK_ANSI_V)
+    let fallback = character == "c" ? kVK_ANSI_C : kVK_ANSI_V
+    let key = keyCode(forCharacter: character) ?? CGKeyCode(fallback)
     for isDown in [true, false] {
       let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
       event?.flags = .maskCommand

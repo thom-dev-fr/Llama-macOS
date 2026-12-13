@@ -1,4 +1,5 @@
 import Foundation
+import os.log
 
 /// Centralized access to simple persisted preferences.
 enum UserSettings {
@@ -63,6 +64,10 @@ enum UserSettings {
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
+    static let transformations = "transformations"
+    static let unreadableTransformations = "unreadableTransformations"
+    static let transformationShortcut = "transformationShortcut"
+    static let lastTransformationModelId = "lastTransformationModelId"
   }
 
   private static let defaults = UserDefaults.standard
@@ -199,6 +204,7 @@ enum UserSettings {
       Task { @MainActor in
         GlobalInputController.shared.registerHotkey()
         DictationController.shared.registerHotkeyIfMissing()
+        TransformationController.shared.registerHotkeyIfMissing()
       }
     }
   }
@@ -213,6 +219,7 @@ enum UserSettings {
       Task { @MainActor in
         DictationController.shared.registerHotkey()
         GlobalInputController.shared.registerHotkeyIfMissing()
+        TransformationController.shared.registerHotkeyIfMissing()
       }
     }
   }
@@ -290,6 +297,55 @@ enum UserSettings {
   static var dictationRewritePrompt: String? {
     get { defaults.string(forKey: Keys.dictationRewritePrompt) }
     set { defaults.set(newValue, forKey: Keys.dictationRewritePrompt) }
+  }
+
+  /// The key combo that opens the Transformation picker on the text selected
+  /// in any app, or `nil` -- the default, for the same reason as
+  /// `globalInputShortcut`. The setter re-registers the hotkey at once.
+  static var transformationShortcut: GlobalHotkey.Combo? {
+    get { shortcut(forKey: Keys.transformationShortcut) }
+    set {
+      guard newValue != transformationShortcut else { return }
+      setShortcut(newValue, forKey: Keys.transformationShortcut)
+      Task { @MainActor in
+        TransformationController.shared.registerHotkey()
+        GlobalInputController.shared.registerHotkeyIfMissing()
+        DictationController.shared.registerHotkeyIfMissing()
+      }
+    }
+  }
+
+  /// The user's Transformations, in the order the picker lists them, or `nil`
+  /// until they're first set up (see `Transformation.all`). An empty list is
+  /// the user's choice and stays empty.
+  ///
+  /// What can't be read -- damaged, or written by a later version -- reads as
+  /// none, not `nil`: that would set up the defaults over it. It's kept aside
+  /// first, as the next change saves over it.
+  static var transformations: [Transformation]? {
+    get {
+      guard let data = defaults.data(forKey: Keys.transformations) else { return nil }
+      if let stored = try? JSONDecoder().decode([Transformation].self, from: data) {
+        return stored
+      }
+      if defaults.object(forKey: Keys.unreadableTransformations) == nil {
+        defaults.set(data, forKey: Keys.unreadableTransformations)
+        Logger(subsystem: Logging.subsystem, category: "Settings").error(
+          "The Transformations couldn't be read: kept aside as \(Keys.unreadableTransformations, privacy: .public)"
+        )
+      }
+      return []
+    }
+    set {
+      setOptional(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Keys.transformations)
+    }
+  }
+
+  /// The model of the last Transformation run, for an instruction typed in
+  /// the picker, which has none of its own.
+  static var lastTransformationModelId: String? {
+    get { defaults.string(forKey: Keys.lastTransformationModelId) }
+    set { setOptional(newValue, forKey: Keys.lastTransformationModelId) }
   }
 
   /// Whether we've applied the one-time launch-at-login default (enabled on

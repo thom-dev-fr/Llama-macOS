@@ -1,8 +1,10 @@
 # Llama
 
-A macOS menu bar app that runs local models through llama.cpp. This glossary covers the language of its voice features.
+A macOS menu bar app that runs local models through llama.cpp. This glossary covers the language of its voice features and of its features that work on text in other apps.
 
 ## Language
+
+### Dictation
 
 **Dictation**:
 Speaking into the Mac so that text lands where the user is typing, in whatever app is in front.
@@ -31,3 +33,21 @@ _Avoid_: AI mode, enhancement, post-processing
 **Vocabulary**:
 Names and terms the user dictates that a Dictation Model wouldn't know how to spell.
 _Avoid_: dictionary, custom words, hotwords
+
+### Transformations
+
+**Transformation**:
+A named Prompt, run by the model the user chose for it on text selected in any app; what the model writes replaces the selection once the user applies it.
+_Avoid_: profile, preset, action, rewrite, writing tool
+
+**Prompt**:
+Everything a Transformation tells the model, written in full by the user, starting from a default one. The selected text is never part of it: the model receives that text on its own, between the Text tags.
+_Avoid_: instructions, system prompt, frame, template
+
+**Variable**:
+A name in a Prompt, between double braces, replaced by what is only known once the Transformation runs, such as the language of the selected text.
+_Avoid_: tag, placeholder, token
+
+**Text tags**:
+`<text>` and `</text>`, between which the model receives the selected text.
+_Avoid_: delimiters, Variable

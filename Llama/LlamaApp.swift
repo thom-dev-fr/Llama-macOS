@@ -170,6 +170,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Register the dictation hotkey. Does nothing until one is set in Settings.
     DictationController.shared.start()
+    // The Transformations: the "Transform with Llama…" Service on
+    // right-click, and their shortcut.
+    TransformationController.shared.start()
 
     // Ensure a usable llama binary exists, then start the server in Router Mode.
     LlamaInstallManager.shared.startServerWhenReady()
