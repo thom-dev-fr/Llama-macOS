@@ -48,6 +48,10 @@ enum DictationModel {
     // Granite Speech 4.1: 19% of words wrong, no capitals, and English for a
     // word or two of French.
     case "granite_speech": .batch
+    // Cohere Transcribe 2.0: 2% of words wrong on short French sentences, where
+    // Qwen3-ASR gets 1% and LFM3-Audio 5%, and the fastest of the three. Writes
+    // nothing over silence.
+    case "cohere_asr_v2": .batch
     // Not tried yet. LFM2-Audio and LFM2.5-Audio, which the server asks its own
     // way ("Perform ASR."), and Nemotron Transcribe, made only to transcribe.
     case "lfm2a", "nemotron_transcribe": .batch
@@ -113,7 +117,7 @@ enum DictationModel {
     case "gemma4a": 25
     case "qwen3a": 13
     // Voxtral Realtime writes into the audio's rows, so this covers the text.
-    case "lfm3a", "voxtral_rt": 12.5
+    case "lfm3a", "voxtral_rt", "cohere_asr_v2": 12.5
     case "granite_speech": 10
     default: 25
     }
@@ -135,14 +139,18 @@ enum DictationModel {
     case "voxtral_rt": 300
     // Trained on 4k tokens: its context ends soon after.
     case "granite_speech": 180
+    // The server refuses more: the model hears one chunk of audio, and
+    // llama.cpp makes a second one past 35 s.
+    case "cohere_asr_v2": 35
     default: nil
     }
   }
 
   /// Whether `model` can be given a vocabulary: those that spell more of its
   /// words right with it, and don't write it out over speech. LFM3 takes one,
-  /// but writes it out at the start of the text. Over silence, all those tried
-  /// write it out (see `Transcriber.isVocabularyEcho`).
+  /// but writes it out at the start of the text; Cohere Transcribe has no way to
+  /// take one. Over silence, all those tried write it out (see
+  /// `Transcriber.isVocabularyEcho`).
   static func takesVocabulary(_ model: Model) -> Bool {
     switch route(for: model) {
     case .prompted: true

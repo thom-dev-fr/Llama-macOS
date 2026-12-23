@@ -56,7 +56,7 @@ extension AppTests {
     }
 
     @Test func `Pieces are short of the longest request`() {
-      for model in [Models.voxtral, Models.qwenASR, Models.lfm3Audio] {
+      for model in [Models.voxtral, Models.qwenASR, Models.lfm3Audio, Models.cohere] {
         #expect(DictationModel.pieceLength(for: model) < DictationModel.longestRequest(for: model))
       }
     }

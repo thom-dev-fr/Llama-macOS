@@ -85,6 +85,7 @@ extension AppTests {
       try install("Qwen3-ASR", projector: projector(vision: false, audio: "qwen3a", namespaced: false))
       try install("Qwen3-Omni", projector: projector(vision: true, audio: "qwen3a"))
       try install("Granite", projector: projector(vision: false, audio: "granite_speech", namespaced: false))
+      try install("Cohere", projector: projector(vision: false, audio: "cohere_asr_v2", namespaced: false))
       try install("Vision", projector: projector(vision: true, audio: nil))
       try install("Unreadable", projector: Data("not a GGUF".utf8))
 
@@ -92,7 +93,7 @@ extension AppTests {
         uniqueKeysWithValues: HFCache.scanForSideloaded(cacheDir: cache).map {
           (String($0.entry.id.split(separator: "/")[1].split(separator: ":")[0]), $0.entry)
         })
-      #expect(models.count == 9)
+      #expect(models.count == 10)
 
       func check(
         _ repo: String, audio: String?, image: Bool, hasAudio: Bool, route: DictationModel.Route?,
@@ -120,6 +121,7 @@ extension AppTests {
       // Sees images too, so it's the chat model and not the ASR one.
       check("Qwen3-Omni", audio: "qwen3a", image: true, hasAudio: true, route: nil)
       check("Granite", audio: "granite_speech", image: false, hasAudio: true, route: .batch)
+      check("Cohere", audio: "cohere_asr_v2", image: false, hasAudio: true, route: .batch)
       check("Vision", audio: nil, image: true, hasAudio: false, route: nil)
       // A header that can't be read is taken for images, as before.
       check("Unreadable", audio: nil, image: true, hasAudio: false, route: nil)

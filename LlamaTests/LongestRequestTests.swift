@@ -25,7 +25,7 @@ extension AppTests {
         + Double(Transcriber.writingAllowance) + Transcriber.writingPerSecond * seconds
     }
 
-    @Test(arguments: [Models.gemmaE2B, Models.qwenASR, Models.voxtral, Models.lfm3Audio])
+    @Test(arguments: [Models.gemmaE2B, Models.qwenASR, Models.voxtral, Models.lfm3Audio, Models.cohere])
     func `What's allowed fits in the context`(model: Model) {
       for context in [2_048, 4_096, 16_384] {
         let vocabulary = ["Hugging Face", "Qwen3", "llama.cpp", "Voxtral"]
@@ -44,6 +44,8 @@ extension AppTests {
     @Test func `No longer than the model transcribes whole`() {
       #expect(limit(Models.lfm3Audio, context: 32_768) == 60)
       #expect(limit(Models.gemmaE2B, context: 131_072) == 8 * 60)
+      // Past 35 s the server refuses the request.
+      #expect(limit(Models.cohere, context: 4_096) == 35)
     }
 
     @Test func `A Live Model writes into the audio's context`() {
