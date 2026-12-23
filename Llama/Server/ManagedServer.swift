@@ -21,7 +21,7 @@ enum ManagedServer {
   /// The response to `request`, read as it arrives, once the server is up.
   static func bytes(for request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
     try await waitUntilUp()
-    return try await session.bytes(for: request)
+    return try await session.bytes(for: LlamaServer.shared.authorized(request))
   }
 
   /// A URL on the server: loopback, and the port read live, as in

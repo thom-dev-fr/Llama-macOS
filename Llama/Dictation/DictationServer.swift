@@ -89,7 +89,7 @@ struct DictationServer {
       // Ephemeral: what the user said has no business in an on-disk cache.
       let session = URLSession(configuration: .ephemeral)
       defer { session.finishTasksAndInvalidate() }
-      return try await session.data(for: request)
+      return try await session.data(for: LlamaServer.shared.authorized(request))
     },
     open: { url in
       let config = URLSessionConfiguration.ephemeral
@@ -99,7 +99,8 @@ struct DictationServer {
       // audio has ended, `RealtimeTranscriber.patience` bounds the wait.
       config.timeoutIntervalForRequest = 3_600
       let session = URLSession(configuration: config)
-      let task = session.webSocketTask(with: url)
+      let task = session.webSocketTask(
+        with: LlamaServer.shared.authorized(URLRequest(url: url)))
       task.resume()
       return Socket(
         send: { try await task.send(.string($0)) },

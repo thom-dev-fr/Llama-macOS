@@ -910,6 +910,13 @@ class LlamaServer {
     state == .running && activeProcess?.isRunning == true
   }
 
+  /// `request` with the API key of the server that's running, if it has one.
+  /// For the app's features that send their own requests; ask only once the
+  /// managed server is up, as each launch may come with another key.
+  func authorized(_ request: URLRequest) -> URLRequest {
+    api.authorized(request)
+  }
+
   func startIfStopped() {
     if !isRunning && !isLoading {
       start()

@@ -162,13 +162,17 @@ struct LlamaServerAPI {
     return await send(request) != nil
   }
 
-  private func send(_ request: URLRequest) async -> Data? {
+  /// `request` with the key the server asks for, if it was launched with one.
+  func authorized(_ request: URLRequest) -> URLRequest {
+    guard let apiKey else { return request }
     var request = request
-    if let apiKey {
-      request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-    }
+    request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    return request
+  }
+
+  private func send(_ request: URLRequest) async -> Data? {
     do {
-      let (data, response) = try await Self.session.data(for: request)
+      let (data, response) = try await Self.session.data(for: authorized(request))
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
       return data
     } catch {
